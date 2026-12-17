@@ -565,6 +565,24 @@ function Test-WMNumbersInText {
     foreach ($m in [regex]::Matches($limpo, '\b\d{1,3}(?:([.,])\d{3})+\b')) {
         $bruto = $m.Value -replace '[.,]', ''
         $n = ConvertTo-WMNumber $bruto
+        <#
+            Um separador só e três dígitos ("45.067") é ambíguo: milhar em
+            pt-BR, decimal em inglês e no próprio JSON do dossiê. Vale a
+            leitura decimal só quando ela é EXATA (três casas) a um valor
+            permitido — sem a margem de tolerância, senão um "2.048 MB"
+            inventado passaria como 2,048 perto de qualquer número pequeno.
+            Medido no primeiro parecer real: -45.067 copiado do dossiê foi
+            reprovado.
+        #>
+        if ($null -ne $n -and $m.Groups[1].Captures.Count -eq 1) {
+            $dec = ConvertTo-WMNumber ($m.Value -replace ',', '.')
+            if ($null -ne $dec) {
+                $d3 = [math]::Round([double]$dec, 3)
+                $exato = $false
+                foreach ($p in $permitidos) { if ([math]::Round([math]::Abs([double]$p), 3) -eq $d3) { $exato = $true; break } }
+                if ($exato) { continue }
+            }
+        }
         if ($null -ne $n) { & $confere ([double]$n) $m.Value }
     }
     $limpo = [regex]::Replace($limpo, '\b\d{1,3}(?:[.,]\d{3})+\b', ' ')

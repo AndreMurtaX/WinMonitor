@@ -107,6 +107,18 @@ $p = Get-Parecer; (Get-Area $p 'memoria').evidencias = @('pool paginado subindo 
 $r = Test-WMParecer -Parecer $p -Dossier $dos
 Assert-True ($r.ok -eq $true) "arredondamento de 120,5 para 121 passa (violações: $($r.violations -join ' | '))"
 
+# '45.067' é ambíguo em pt-BR: milhar (45067) ou decimal (45,067). Medido no
+# primeiro parecer real: o modelo copiou -45.067 do dossiê e a conferência,
+# lendo só como milhar, reprovou um número correto (e pagou outra chamada).
+$dosTres = $dossieJson | ConvertFrom-Json
+$dosTres.series.'vol.D:.freeGB'.vsBaseline = -45.067
+$p = Get-Parecer; (Get-Area $p 'armazenamento').evidencias = @('D: caindo -45.067 GB por mês')
+$r = Test-WMParecer -Parecer $p -Dossier $dosTres
+Assert-True (-not (Test-Viola $r 'número:')) "decimal com três casas e ponto, copiado do dossiê, passa (violações: $($r.violations -join ' | '))"
+$p = Get-Parecer; (Get-Area $p 'armazenamento').evidencias = @('D: caindo 45.066 GB por mês')
+$r = Test-WMParecer -Parecer $p -Dossier $dosTres
+Assert-True (Test-Viola $r 'número:') 'e o ambíguo só parecido (45.066 contra 45.067 no dossiê) continua reprovando'
+
 $p = Get-Parecer; (Get-Area $p 'gpu').estado = 'estavel'
 $r = Test-WMParecer -Parecer $p -Dossier $dos
 Assert-True (Test-Viola $r 'sem dado:') 'GPU sem nenhuma tendência chamada de estável reprova'

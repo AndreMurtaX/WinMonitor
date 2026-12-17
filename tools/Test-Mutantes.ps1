@@ -956,6 +956,9 @@ $mutantes = @(
     @{ id='PT-GP1'; nome='lacunas do dossie vao no texto';        arq='src\WinMonitor.Parecer.psm1'
        de='$gaps = @($(if ($Dossier) { $Dossier.gaps }) | Where-Object { $_ })'; para='$gaps = @()'; suite='Test-Parecer.ps1' }
 
+    @{ id='PT-NB1'; nome='leitura decimal so quando exata';       arq='src\WinMonitor.Laudo.psm1'
+       de='if ($exato) { continue }'; para='continue'; suite='Test-Parecer.ps1' }
+
     @{ id='PT-CD1'; nome='parecer nunca derruba a cadeia';        arq='src\Invoke-Diario.ps1'
        de="declara = 'parecer'; opcional = `$true }"; para="declara = 'parecer' }"; suite='Test-Drivers.ps1' }
 )
