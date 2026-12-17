@@ -98,6 +98,45 @@ function Resolve-WMMetric {
     }
 }
 
+<#
+    A FAIXA QUE O DIA NÃO ALCANÇOU não é métrica que a coleta deixou de ler.
+
+    'gpu.*.tempCByLoad.b75.p95' ausente num dia em que a placa ficou ociosa
+    significa "não houve carga alta para comparar" - verdade sobre o dia, não
+    defeito da coleta. Medido nesta máquina: 78 de 97 dias assim, e todos
+    contavam como cegueira.
+
+    O agregado só cria a faixa quando alguma amostra cai nela. Então "não
+    alcançada" é: o nó da série existe, alguma OUTRA faixa tem amostra (n > 0),
+    e a faixa pedida não existe. Qualquer outra forma de ausência continua
+    sendo falha de olhar:
+      - série inteira ausente (sonda morta, placa que sumiu): não há ócio a
+        presumir, não há medida nenhuma;
+      - faixa presente sem leitura (n = 0, com gaps): a carga chegou lá e o
+        sensor não respondeu.
+    Com curinga, TODAS as instâncias precisam estar no primeiro caso; uma placa
+    sem série basta para ser cegueira.
+#>
+function Test-WMBandNotReached {
+    param($Root, [Parameter(Mandatory)][string]$Path)
+
+    if ($Path -notmatch '^(?<serie>.+ByLoad)\.(?<faixa>b\d+)(\..+)?$') { return $false }
+    $faixa = $Matches['faixa']
+    $series = @(Resolve-WMMetric -Root $Root -Path $Matches['serie'])
+    if ($series.Count -eq 0) { return $false }
+
+    foreach ($s in $series) {
+        if ($null -ne (Get-WMNodeChild $s.value $faixa)) { return $false }
+        $outraMedida = $false
+        foreach ($k in (Get-WMNodeKeys $s.value)) {
+            $n = ConvertTo-WMNumber (Get-WMNodeChild (Get-WMNodeChild $s.value $k) 'n')
+            if ($null -ne $n -and $n -gt 0) { $outraMedida = $true; break }
+        }
+        if (-not $outraMedida) { return $false }
+    }
+    $true
+}
+
 # Substitui os '*' de um caminho de regra pelos valores concretos de um caminho
 # já resolvido, para achar a métrica equivalente na linha-base.
 function ConvertTo-WMConcretePath {
@@ -247,6 +286,7 @@ function Invoke-WMRules {
     $semDado      = [ordered]@{}
     $naoSeAplica  = [ordered]@{}
     $semLinhaBase = [ordered]@{}
+    $cegueira     = [ordered]@{}   # o subconjunto das lacunas que é falha de olhar
 
     <#
         A escala vem do ARQUIVO, não de uma cópia embutida no código. Duas
@@ -325,6 +365,7 @@ function Invoke-WMRules {
                 lacuna só — uma sumiria em silêncio.
             #>
             $malformadas["(regra sem id na posicao $indice)"] = 'regra sem id na tabela de limiares: impossível identificá-la, avaliá-la ou citá-la num laudo'
+            $cegueira["(regra sem id na posicao $indice)"] = $malformadas["(regra sem id na posicao $indice)"]
             continue
         }
 
@@ -343,6 +384,7 @@ function Invoke-WMRules {
         $forma = Test-WMRuleWellFormed -Rule $rule -Scale $escala
         if (-not $forma.ok) {
             $malformadas[$rule.id] = $forma.reason
+            $cegueira[$rule.id] = $forma.reason
             continue
         }
 
@@ -369,7 +411,17 @@ function Invoke-WMRules {
         $alvos = @($alvos | Where-Object { $null -ne (ConvertTo-WMNumber $_.value) })
 
         if ($alvos.Count -eq 0) {
-            $semDado[$rule.id] = "métrica ausente ou sem medida: $($rule.metric)"
+            <#
+                Continua em noData nos dois casos - a regra não foi avaliada, e o
+                laudo e o relatório listam isso igual. O que muda é o motivo
+                escrito e se entra na lista de cegueira.
+            #>
+            if (Test-WMBandNotReached -Root $Rollup -Path $rule.metric) {
+                $semDado[$rule.id] = "a carga não chegou à faixa de $($rule.metric) neste dia: não há o que comparar (não é falha de medida)"
+            } else {
+                $semDado[$rule.id] = "métrica ausente ou sem medida: $($rule.metric)"
+                $cegueira[$rule.id] = $semDado[$rule.id]
+            }
             continue
         }
 
@@ -472,6 +524,7 @@ function Invoke-WMRules {
     if (@($avaliadas).Count -eq 0) {
         [void]$problemasConfig.Add('nenhuma regra foi avaliada: a tabela de limiares está vazia, ilegível ou inteiramente descartada. Cobertura declarada INCOMPLETA — nada foi medido.')
         $lacunas++
+        $cegueira['(nenhuma regra avaliada)'] = 'nenhuma regra foi avaliada: nada foi olhado neste dia'
     }
 
     [pscustomobject][ordered]@{
@@ -496,6 +549,16 @@ function Invoke-WMRules {
             noData          = $semDado
             noBaseline      = $semLinhaBase
             notApplicable   = $naoSeAplica
+            <#
+                blind responde a uma pergunta só: a coleta deixou de olhar algo
+                que devia ter olhado? É o que dispara o aviso de cego. complete
+                continua respondendo à outra - tudo foi verificado? - e uma
+                cobertura incompleta sem cegueira continua INCOMPLETA, com cada
+                lacuna listada acima. Ver Test-WMBandNotReached e o grupo
+                "Cegueira" em Test-Rules.ps1.
+            #>
+            blind           = ($cegueira.Count -gt 0)
+            blindGaps       = $cegueira
         }
     }
 }

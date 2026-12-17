@@ -91,7 +91,7 @@ if ($null -eq $estado) {
         lastNotifiedDay          = $null
         lastVerdict              = 'normal'
         lastRuleIds              = @()
-        consecutiveIncompleteDays = 0
+        consecutiveBlindDays     = 0
     }
 }
 
@@ -100,13 +100,17 @@ if ($null -eq $estado) {
     quem sabe que este é um dia novo pode incrementá-lo. Chamar a decisão duas
     vezes no mesmo dia não pode inflar a contagem.
 #>
+<#
+    O CAMPO MUDOU DE NOME porque mudou de significado. consecutiveIncompleteDays
+    contava dias de cobertura incompleta e chegou a 97 sem cegueira nenhuma;
+    consecutiveBlindDays conta dias em que a coleta deixou de olhar algo. Ler o
+    antigo como ponto de partida carregaria os 97 para a contagem nova, então
+    ele é ignorado e some do estado na próxima gravação.
+#>
 $diaNovo = ($estado.lastEvaluatedDay -ne $dia)
-$cego    = [int]$estado.consecutiveIncompleteDays
-if ($diaNovo) {
-    if ($achados.coverage -and -not $achados.coverage.complete) { $cego++ } else { $cego = 0 }
-}
+$cego    = Get-WMBlindStreak -Coverage $achados.coverage -Previous ([int]$estado.consecutiveBlindDays) -NewDay $diaNovo
 $estadoParaDecisao = $estado | Select-Object *
-$estadoParaDecisao | Add-Member -NotePropertyName consecutiveIncompleteDays -NotePropertyValue $cego -Force
+$estadoParaDecisao | Add-Member -NotePropertyName consecutiveBlindDays -NotePropertyValue $cego -Force
 
 $decisao = Test-WMShouldNotify `
               -Findings $achados -Health $saude -State $estadoParaDecisao -Today $dia `
@@ -125,6 +129,8 @@ $relatorio = [pscustomobject][ordered]@{
     window           = $dia
     verdict          = $achados.verdict
     coverageComplete = [bool]$achados.coverage.complete
+    coverageBlind    = (Test-WMBlind -Coverage $achados.coverage)
+    blindGaps        = @(Get-WMBlindGapIds -Coverage $achados.coverage)
     health           = $saude
     findings         = @($achados.findings)
     trend            = $trend
@@ -175,7 +181,7 @@ $novoEstado = [ordered]@{
     lastNotifiedDay           = $estado.lastNotifiedDay
     lastVerdict               = $estado.lastVerdict
     lastRuleIds               = @($estado.lastRuleIds)
-    consecutiveIncompleteDays = $cego
+    consecutiveBlindDays      = $cego
     lastDelivery              = @($entregas)
     updatedAt                 = Get-WMTimestamp
 }

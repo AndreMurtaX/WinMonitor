@@ -550,6 +550,53 @@ $mutantes = @(
        para='& $add ("  linha-base de {0}" -f $jan)'; suite='Test-Report.ps1' }
 
     <#
+        CEGO E FALHA DE OLHAR, NAO COBERTURA INCOMPLETA (17/12). O aviso saiu 97
+        dias seguidos sem cegueira nenhuma: duas regras desligadas por falta de
+        fonte e uma faixa de carga que o dia nao alcancava. Reavaliados os 98
+        dias reais pelo criterio novo: 17 cegos de verdade (exame que nao
+        rodou), maior sequencia de 2, zero avisos.
+
+        Cada mutante reabre um jeito de errar dos dois lados - o aviso voltar a
+        ser permanente, ou a cegueira real passar a ser engolida:
+        BL-CG1 faixa nao alcancada volta a contar como cegueira (o ruido volta).
+        BL-CG2 placa sem serie nenhuma passa por ocio (sonda morta engolida).
+        BL-CG3 faixa alcancada sem leitura passa por ocio (sensor mudo engolido).
+        BL-CG4 regra malformada deixa de ser cegueira.
+        BL-CG5 nenhuma regra avaliada deixa de ser cegueira.
+        BL-CG6 a decisao volta a olhar 'complete' em vez de 'blind'.
+        BL-CG7 achado antigo, sem o campo, passa a contar como sem cegueira.
+        BL-CG8 o contador deixa de zerar em dia sem cegueira (os 97 voltam).
+        BL-CG9 o texto passa a chamar de CEGA o que sao lacunas conhecidas.
+    #>
+    @{ id='BL-CG1'; nome='faixa nao alcancada nao e cegueira';    arq='src\WinMonitor.Rules.psm1'
+       de='if (Test-WMBandNotReached -Root $Rollup -Path $rule.metric) {'; para='if ($false) {'; suite='Test-Rules.ps1' }
+
+    @{ id='BL-CG2'; nome='placa sem serie e cegueira';            arq='src\WinMonitor.Rules.psm1'
+       de='if ($series.Count -eq 0) { return $false }'; para='if ($series.Count -eq 0) { return $true }'; suite='Test-Rules.ps1' }
+
+    @{ id='BL-CG3'; nome='faixa alcancada sem leitura e cegueira'; arq='src\WinMonitor.Rules.psm1'
+       de='if ($null -ne (Get-WMNodeChild $s.value $faixa)) { return $false }'; para='$null = $faixa'; suite='Test-Rules.ps1' }
+
+    @{ id='BL-CG4'; nome='regra malformada e cegueira';           arq='src\WinMonitor.Rules.psm1'
+       de='$cegueira[$rule.id] = $forma.reason'; para='$null = $forma.reason'; suite='Test-Rules.ps1' }
+
+    @{ id='BL-CG5'; nome='nada avaliado e cegueira';              arq='src\WinMonitor.Rules.psm1'
+       de='$cegueira[''(nenhuma regra avaliada)'']'; para='$descartado'; suite='Test-Rules.ps1' }
+
+    @{ id='BL-CG6'; nome='o aviso de cego le blind';              arq='src\WinMonitor.Report.psm1'
+       de='if ((Test-WMBlind -Coverage $Findings.coverage) -and $cego -ge $BlindDays) {'
+       para='if ($Findings.coverage -and -not $Findings.coverage.complete -and $cego -ge $BlindDays) {'; suite='Test-Report.ps1' }
+
+    @{ id='BL-CG7'; nome='sem o campo, o lado de avisar';         arq='src\WinMonitor.Report.psm1'
+       de='-not [bool]$Coverage.complete'; para='$false'; suite='Test-Report.ps1' }
+
+    @{ id='BL-CG8'; nome='dia sem cegueira zera o contador';      arq='src\WinMonitor.Report.psm1'
+       de='if (Test-WMBlind -Coverage $Coverage) { return ($Previous + 1) }'; para='return ($Previous + 1)'; suite='Test-Report.ps1' }
+
+    @{ id='BL-CG9'; nome='lacuna conhecida nao e chamada de CEGA'; arq='src\WinMonitor.Report.psm1'
+       de='else { ''INCOMPLETA (lacunas conhecidas'; para='else { ''INCOMPLETA - CEGA (lacunas conhecidas'; suite='Test-Report.ps1' }
+
+    <#
         OS HORARIOS DAS TAREFAS CARREGAM UMA DECISAO INVISIVEL.
 
         O exame grava o dia CORRENTE; a cadeia fecha o dia ANTERIOR. Roda-los

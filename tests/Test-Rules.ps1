@@ -547,6 +547,71 @@ try {
     $rok = Invoke-WMRules -Rollup $rollupSimples -Rules $ok1
     Assert-True $rok.coverage.complete 'uma regra avaliada e sem lacuna: cobertura completa'
 
+    # =====================================================================
+    Start-TestGroup 'Cegueira é o que a coleta NÃO CONSEGUIU olhar  [MUTAÇÃO]'
+
+    <#
+        O AVISO DE CEGO SAIU 97 DIAS SEGUIDOS, e nenhum deles era cegueira.
+
+        Medido em 17/12, nos 97 arquivos de achados desta máquina: a cobertura
+        nunca fechou porque duas regras estão desligadas DE PROPÓSITO, por falta
+        de fonte citável (R-CPU-TEMP-SPEC e R-DISK-REALLOCATED-SECTORS), e em 78
+        dias a GPU simplesmente não chegou à faixa de carga alta. Nada disso é a
+        coleta deixando de olhar - e como 'cego' contava toda lacuna igual, o
+        aviso ficou permanente, e aviso permanente é ruído: treina a pessoa a
+        ignorar o canal justamente no dia em que ele disser algo verdadeiro.
+
+        A cobertura continua INCOMPLETA nesses dias, e cada lacuna continua
+        listada: nada some do relatório nem do laudo. O que muda é a pergunta
+        que dispara o aviso. 'blind' responde só a ela: a coleta deixou de
+        olhar algo que devia ter olhado?
+
+        É cegueira: métrica sem medida (sonda morta, exame que não rodou, faixa
+        alcançada sem leitura), regra malformada, nada avaliado.
+        Não é: regra sem fonte (decisão declarada), hardware que não se aplica,
+        linha-base que ainda não existe, faixa de carga que o dia não alcançou.
+    #>
+    $rDrift = '{"id":"R-DRIFT","kind":"relative","subsystem":"gpu","severity":"observar","claim":"deriva","metric":"gpu.*.tempCByLoad.b75.p95","operator":"gt","delta":6,' + $FONTE_OK + '}'
+    $rWhea  = '{"id":"R-WHEA","kind":"absolute","subsystem":"os","severity":"parar","claim":"whea","metric":"evt.wheaErrors","operator":"gt","value":0,' + $FONTE_OK + '}'
+    $rPend  = '{"id":"R-PEND","kind":"absolute","subsystem":"cpu","severity":"agir","claim":"p","metric":"cpu.tempC.max","operator":"gte","value":null,"source":{"kind":"pending","text":"fonte pendente"}}'
+    $rOk    = '{"id":"R-OK","kind":"absolute","subsystem":"cpu","severity":"agir","claim":"ok","metric":"cpu.util.p50","operator":"gt","value":99,' + $FONTE_OK + '}'
+    $quatro = New-Rules ('{"rules":[' + $rDrift + ',' + $rWhea + ',' + $rPend + ',' + $rOk + ']}')
+
+    # Dia ocioso, exame presente: a GPU mediu nas faixas baixas e não chegou à alta.
+    $ocioso = New-Data '{"day":"2026-12-16","host":"T","cpu":{"util":{"p50":10}},"evt":{"wheaErrors":0},"gpu":{"0":{"tempCByLoad":{"b00":{"n":900,"gaps":0,"p95":50},"b25":{"n":70,"gaps":0,"p95":49}}}}}'
+    $rc = Invoke-WMRules -Rollup $ocioso -Rules $quatro -Baseline $BASELINE -Hardware $HW
+    Assert-True (-not $rc.coverage.complete) 'dia ocioso com regra sem fonte: a cobertura continua INCOMPLETA, nada some'
+    Assert-NotNull (Get-WMNodeChild $rc.coverage.noData 'R-DRIFT') 'a faixa não alcançada continua listada como não verificada'
+    Assert-True ([string](Get-WMNodeChild $rc.coverage.noData 'R-DRIFT') -match 'não chegou') 'com o motivo verdadeiro: a carga não chegou à faixa'
+    Assert-NotNull (Get-WMNodeChild $rc.coverage.unsourced 'R-PEND') 'e a regra sem fonte continua declarada'
+    Assert-Equal $false $rc.coverage.blind 'MAS não é cegueira: nada deixou de ser olhado por falha'
+    Assert-Equal 0 @(Get-WMNodeKeys $rc.coverage.blindGaps).Count 'e a lista de cegueira está vazia'
+
+    # O exame não rodou: ninguém abriu o log de eventos.
+    $semExame = New-Data '{"day":"2026-12-16","host":"T","cpu":{"util":{"p50":10}},"gpu":{"0":{"tempCByLoad":{"b00":{"n":900,"gaps":0,"p95":50}}}}}'
+    $rx = Invoke-WMRules -Rollup $semExame -Rules $quatro -Baseline $BASELINE -Hardware $HW
+    Assert-Equal $true $rx.coverage.blind 'exame que não rodou É cegueira'
+    Assert-NotNull (Get-WMNodeChild $rx.coverage.blindGaps 'R-WHEA') 'e a lista nomeia a regra que ficou sem olhar'
+    Assert-Null (Get-WMNodeChild $rx.coverage.blindGaps 'R-DRIFT') 'sem pôr junto a faixa que o dia só não alcançou'
+
+    # A sonda da GPU morreu: não há ócio a presumir, não há medida nenhuma.
+    $semGpu = New-Data '{"day":"2026-12-16","host":"T","cpu":{"util":{"p50":10}},"evt":{"wheaErrors":0}}'
+    $rg = Invoke-WMRules -Rollup $semGpu -Rules $quatro -Baseline $BASELINE -Hardware $HW
+    Assert-Equal $true $rg.coverage.blind 'placa sem medida nenhuma É cegueira, não ócio'
+    Assert-NotNull (Get-WMNodeChild $rg.coverage.blindGaps 'R-DRIFT') 'e a regra da placa entra na lista'
+
+    # A carga chegou à faixa e o termômetro não respondeu.
+    $semLeitura = New-Data '{"day":"2026-12-16","host":"T","cpu":{"util":{"p50":10}},"evt":{"wheaErrors":0},"gpu":{"0":{"tempCByLoad":{"b00":{"n":900,"gaps":0,"p95":50},"b75":{"n":0,"gaps":40}}}}}'
+    $rl = Invoke-WMRules -Rollup $semLeitura -Rules $quatro -Baseline $BASELINE -Hardware $HW
+    Assert-Equal $true $rl.coverage.blind 'faixa ALCANÇADA sem leitura é falha de medida: É cegueira'
+
+    # Configuração quebrada e tabela que não avalia nada.
+    $quebrada = '{"id":"R-QUEBRADA","kind":"absolute","subsystem":"cpu","severity":"agir","claim":"b","metric":"cpu.util.p50","operator":"OPERADOR-INVALIDO","value":90,' + $FONTE_OK + '}'
+    $rm = Invoke-WMRules -Rollup $ocioso -Rules (New-Rules ('{"rules":[' + $rOk + ',' + $quebrada + ']}')) -Hardware $HW
+    Assert-Equal $true $rm.coverage.blind 'regra malformada É cegueira: alguém quis olhar e o motor não conseguiu'
+    $rn = Invoke-WMRules -Rollup $ocioso -Rules (New-Rules ('{"rules":[' + $rPend + ']}')) -Hardware $HW
+    Assert-Equal $true $rn.coverage.blind 'nenhuma regra avaliada É cegueira, mesmo que a única lacuna seja de fonte'
+
 } finally { }
 
 Show-TestSummary

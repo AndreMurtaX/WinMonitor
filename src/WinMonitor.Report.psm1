@@ -328,6 +328,55 @@ function New-WMTrend {
 }
 
 <#
+    CEGUEIRA É FALHA DE OLHAR, e não cobertura incompleta.
+
+    O aviso de cego contava toda lacuna igual e saiu 97 dias seguidos nesta
+    máquina sem que a coleta tivesse deixado de olhar nada: duas regras
+    desligadas por falta de fonte e uma faixa de carga que o dia não alcançava.
+    O motor de regras separa as duas coisas em coverage.blind (ver
+    Test-WMBandNotReached em WinMonitor.Rules.psm1); aqui só se lê o campo.
+
+    Achado sem o campo - gravado antes dele existir, ou por outra origem - é
+    tratado pelo critério antigo, cobertura incompleta. Na dúvida, o lado de
+    avisar: tratar a ausência do campo como "sem cegueira" seria ausência
+    virando boa notícia.
+#>
+function Test-WMBlind {
+    param($Coverage)
+    if ($null -eq $Coverage) { return $true }
+    if ($Coverage -is [System.Collections.IDictionary]) {
+        if ($Coverage.Contains('blind')) { return [bool]$Coverage['blind'] }
+        return (-not [bool]$Coverage['complete'])
+    }
+    $campo = $Coverage.PSObject.Properties['blind']
+    if ($null -ne $campo) { return [bool]$campo.Value }
+    -not [bool]$Coverage.complete
+}
+
+# Nomes das lacunas que são cegueira, para o aviso dizer O QUE não foi olhado.
+function Get-WMBlindGapIds {
+    param($Coverage)
+    if ($null -eq $Coverage) { return @() }
+    $g = if ($Coverage -is [System.Collections.IDictionary]) { $Coverage['blindGaps'] } else { $Coverage.blindGaps }
+    if ($null -eq $g) { return @() }
+    if ($g -is [System.Collections.IDictionary]) { return @($g.Keys | ForEach-Object { [string]$_ }) }
+    @($g.PSObject.Properties | ForEach-Object { $_.Name })
+}
+
+<#
+    Dias seguidos de cegueira. Conta DIAS: só quem sabe que este é um dia novo
+    pode somar, e avaliar o mesmo dia duas vezes não pode inflar a contagem.
+    Dia sem cegueira zera - inclusive a contagem antiga, que somava lacunas
+    conhecidas e chegou a 97 sem cegueira nenhuma.
+#>
+function Get-WMBlindStreak {
+    param($Coverage, [int]$Previous = 0, [bool]$NewDay = $true)
+    if (-not $NewDay) { return $Previous }
+    if (Test-WMBlind -Coverage $Coverage) { return ($Previous + 1) }
+    0
+}
+
+<#
     A decisão de incomodar alguém.
 
     Regras, em ordem de prioridade. A primeira que casar decide, e a razão fica
@@ -380,9 +429,11 @@ function Test-WMShouldNotify {
     }
 
     # 5. Cego há muitos dias seguidos, mesmo sem nenhum achado.
-    $cego = [int]$State.consecutiveIncompleteDays
-    if ($Findings.coverage -and -not $Findings.coverage.complete -and $cego -ge $BlindDays) {
-        return (New-WMNotifyDecision $true 'cego' "a cobertura está incompleta há $cego dias seguidos; o veredito é sobre o que foi medido, não sobre a máquina" $regras)
+    $cego = [int]$State.consecutiveBlindDays
+    if ((Test-WMBlind -Coverage $Findings.coverage) -and $cego -ge $BlindDays) {
+        $oque = @(Get-WMBlindGapIds -Coverage $Findings.coverage)
+        $lista = if ($oque.Count -gt 0) { ': ' + ($oque -join ', ') } else { '' }
+        return (New-WMNotifyDecision $true 'cego' "a coleta deixou de olhar há $cego dias seguidos$lista; o veredito é sobre o que foi medido, não sobre a máquina" $regras)
     }
 
     # 6. Pulso: silêncio nunca pode virar ambiguidade.
@@ -480,7 +531,18 @@ function Format-WMReportText {
     }
 
     & $add ("Veredito : {0}" -f $Report.verdict)
-    & $add ("Cobertura: {0}" -f $(if ($Report.coverageComplete) { 'completa' } else { 'INCOMPLETA' }))
+    <#
+        Qual das duas incompletudes. Relatório montado sem o campo coverageBlind
+        sai como antes: só "INCOMPLETA", sem afirmar o que não sabe.
+    #>
+    $cobTexto = if ($Report.coverageComplete) { 'completa' }
+                elseif ($null -eq $Report.PSObject.Properties['coverageBlind']) { 'INCOMPLETA' }
+                elseif ($Report.coverageBlind) {
+                    $ids = @($Report.blindGaps | Where-Object { $_ })
+                    'INCOMPLETA - CEGA em: ' + $(if ($ids.Count -gt 0) { $ids -join ', ' } else { '(não nomeado)' })
+                }
+                else { 'INCOMPLETA (lacunas conhecidas, listadas em NÃO VERIFICADO; a coleta não deixou de olhar nada)' }
+    & $add ("Cobertura: {0}" -f $cobTexto)
     & $add ("Motivo do aviso: {0} — {1}" -f $Report.decision.reason, $Report.decision.detail)
     & $add ''
 
@@ -545,4 +607,5 @@ function Format-WMReportText {
 
 Export-ModuleMember -Function `
     Get-WMCollectionHealth, New-WMTrend, Test-WMShouldNotify, New-WMNotifyDecision,
-    Get-WMDaysBetween, Format-WMNumber, Format-WMReportText
+    Get-WMDaysBetween, Format-WMNumber, Format-WMReportText,
+    Test-WMBlind, Get-WMBlindGapIds, Get-WMBlindStreak

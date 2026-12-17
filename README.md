@@ -476,9 +476,33 @@ sistema a falar quando **não** há nada a dizer:
   confere-se se a ronda realmente rodou. Um veredito «normal» calculado sobre
   dado de anteontem não é uma boa notícia — é uma notícia falsa, e a mais
   perigosa que este projeto pode dar. Aparece na primeira linha do relatório.
-- **Cegueira prolongada.** Cobertura incompleta por `blindDays` seguidos vira
-  aviso mesmo sem nenhum achado, porque o veredito continua saindo «normal» —
-  verdade sobre o que foi medido, silêncio sobre o que não foi.
+- **Cegueira prolongada.** Quando a coleta deixa de olhar algo que devia ter
+  olhado por `blindDays` seguidos, isso vira aviso mesmo sem nenhum achado,
+  porque o veredito continua saindo «normal» — verdade sobre o que foi medido,
+  silêncio sobre o que não foi. O aviso diz **o que** deixou de ser olhado.
+
+  Cegueira não é o mesmo que cobertura incompleta, e a diferença custou caro:
+  a primeira versão contava toda lacuna igual, e o aviso saiu **97 dias
+  seguidos** nesta máquina sem que a coleta tivesse deixado de olhar nada. As
+  lacunas eram duas regras desligadas de propósito por falta de fonte e uma
+  faixa de carga que o dia não alcançava. Aviso permanente é ruído, e ruído
+  ensina a ignorar o canal justamente no dia em que ele disser algo verdadeiro.
+
+  | lacuna | é cegueira? |
+  | --- | --- |
+  | métrica sem medida: sonda morta, exame que não rodou, faixa alcançada sem leitura | **sim** |
+  | regra malformada, ou nenhuma regra avaliada | **sim** |
+  | regra sem fonte citável (decisão declarada, à espera de uma pessoa) | não |
+  | faixa de carga que o dia não alcançou (a GPU ficou ociosa) | não |
+  | linha-base que ainda não existe; hardware a que a regra não se aplica | não |
+
+  Nos dois casos a cobertura continua **INCOMPLETA** e cada lacuna continua
+  listada em NÃO VERIFICADO — nada some do relatório nem do laudo. A linha de
+  cobertura diz qual dos dois é: `INCOMPLETA (lacunas conhecidas, ...)` ou
+  `INCOMPLETA - CEGA em: ...`. E o lembrete das lacunas conhecidas não se perde:
+  ele vai junto no pulso semanal. Reavaliados os 98 dias reais pelo critério
+  novo, 17 foram cegueira de verdade (todos de exame que não rodou), nunca mais
+  de dois seguidos — nenhum aviso.
 
 E a regra que sustenta as três: **o estado só avança se a entrega deu certo.** Se
 todos os canais falharem, o dia não é marcado como notificado e a próxima

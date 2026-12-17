@@ -325,7 +325,7 @@ try {
 
     function St {
         param([string]$Dia, [string]$Ver = 'normal', [string[]]$Regras = @(), [int]$Cego = 0)
-        [pscustomobject]@{ lastNotifiedDay = $Dia; lastVerdict = $Ver; lastRuleIds = @($Regras); consecutiveIncompleteDays = $Cego }
+        [pscustomobject]@{ lastNotifiedDay = $Dia; lastVerdict = $Ver; lastRuleIds = @($Regras); consecutiveBlindDays = $Cego }
     }
 
     # 1. Coleta parada vence tudo, inclusive um veredito 'normal' recém-calculado.
@@ -362,6 +362,41 @@ try {
     $d = Test-WMShouldNotify -Findings $INCOMPLETO -Health $SAUDAVEL `
             -State (St '2026-08-15' 'normal' @() 2) -Today '2026-08-15' -BlindDays 3
     Assert-True (-not $d.notify) 'dois dias ainda não'
+
+    <#
+        5b. CEGO É FALHA DE OLHAR, NÃO COBERTURA INCOMPLETA.
+
+        O aviso saiu 97 dias seguidos sem que a coleta tivesse deixado de olhar
+        nada: as lacunas eram duas regras desligadas por falta de fonte e uma
+        faixa de carga que o dia não alcançava. Aviso permanente é ruído, e
+        ruído ensina a ignorar o canal. O motor de regras passou a separar as
+        duas coisas em coverage.blind; esta camada decide pelo campo.
+        Achados de antes do campo, sem 'blind', continuam tratados como
+        cegueira: na dúvida, o lado de avisar.
+    #>
+    $CONHECIDAS = New-Data '{"window":"2026-12-16","verdict":"normal","findings":[],"coverage":{"complete":false,"blind":false,"blindGaps":{}}}'
+    $CEGA       = New-Data '{"window":"2026-12-16","verdict":"normal","findings":[],"coverage":{"complete":false,"blind":true,"blindGaps":{"R-WHEA":"métrica ausente ou sem medida: evt.wheaErrors"}}}'
+
+    $d = Test-WMShouldNotify -Findings $CONHECIDAS -Health $SAUDAVEL `
+            -State (St '2026-12-16' 'normal' @() 97) -Today '2026-12-16' -BlindDays 3
+    Assert-True (-not $d.notify) 'cobertura incompleta só por lacunas conhecidas NÃO avisa como cego, nem com contagem alta'
+    Assert-True ($d.reason -ne 'cego') 'e a razão nunca é cego'
+
+    $d = Test-WMShouldNotify -Findings $CEGA -Health $SAUDAVEL `
+            -State (St '2026-12-16' 'normal' @() 3) -Today '2026-12-16' -BlindDays 3
+    Assert-Equal 'cego' $d.reason 'cegueira real por 3 dias avisa como cego'
+    Assert-True ([string]$d.detail -match 'R-WHEA') 'e o aviso diz O QUE deixou de ser olhado'
+
+    Assert-Equal $false (Test-WMBlind -Coverage $CONHECIDAS.coverage) 'Test-WMBlind: blind=false é sem cegueira, mesmo incompleta'
+    Assert-Equal $true  (Test-WMBlind -Coverage $CEGA.coverage)       'blind=true é cegueira'
+    Assert-Equal $true  (Test-WMBlind -Coverage $INCOMPLETO.coverage) 'achado antigo, sem o campo e incompleto: cegueira, o lado de avisar'
+    Assert-Equal $false (Test-WMBlind -Coverage $SEMACHADO.coverage)  'achado antigo e completo: sem cegueira'
+    Assert-Equal $true  (Test-WMBlind -Coverage $null)                'sem bloco de cobertura nenhum: cegueira'
+
+    # O contador de dias seguidos conta só cegueira, e só uma vez por dia.
+    Assert-Equal 4 (Get-WMBlindStreak -Coverage $CEGA.coverage -Previous 3 -NewDay $true) 'dia novo e cego: soma um'
+    Assert-Equal 0 (Get-WMBlindStreak -Coverage $CONHECIDAS.coverage -Previous 97 -NewDay $true) 'dia novo só com lacunas conhecidas: ZERA, a contagem dos 97 dias some'
+    Assert-Equal 3 (Get-WMBlindStreak -Coverage $CEGA.coverage -Previous 3 -NewDay $false) 'mesmo dia avaliado de novo: não infla'
 
     <#
         6. O PULSO. É a regra que impede o modo de falha mais silencioso deste
@@ -429,6 +464,22 @@ try {
 
     $relJan.trend = New-WMTrend -Rollup $ROLL -Baseline $BASE -Metrics @('gpu.*.tempCByLoad.b75.p95')
     Assert-True ((Format-WMReportText -Report $relJan) -match 'linha-base de 2026-07-01\.\.2026-07-14') 'e a janela v1, que é texto, continua saindo como era'
+
+    <#
+        A LINHA DE COBERTURA DIZ QUAL DAS DUAS INCOMPLETUDES É. "INCOMPLETA"
+        sozinho servia para os dois casos, e o leitor não tinha como saber se
+        devia se preocupar com a coleta ou só ler a lista de lacunas.
+    #>
+    $relJan.coverageComplete = $false
+    $relJan | Add-Member -NotePropertyName coverageBlind -NotePropertyValue $false -Force
+    $relJan | Add-Member -NotePropertyName blindGaps -NotePropertyValue @() -Force
+    $txtCob = Format-WMReportText -Report $relJan
+    Assert-True ($txtCob -match 'Cobertura: INCOMPLETA \(lacunas conhecidas') 'incompleta sem cegueira: diz que são lacunas conhecidas'
+    Assert-True (-not ($txtCob -match 'CEGA')) 'e não fala em cegueira'
+
+    $relJan.coverageBlind = $true
+    $relJan.blindGaps = @('R-WHEA')
+    Assert-True ((Format-WMReportText -Report $relJan) -match 'Cobertura: INCOMPLETA - CEGA em: R-WHEA') 'com cegueira: diz CEGA e nomeia o que não foi olhado'
 
     <#
         Métrica prevista que não veio: a linha PRECISA existir dizendo 'semDado'.
