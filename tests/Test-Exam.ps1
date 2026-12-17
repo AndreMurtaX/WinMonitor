@@ -400,7 +400,7 @@ try {
     try {
         New-Item -ItemType Directory -Path $proj -Force | Out-Null
         Copy-Item -LiteralPath (Join-Path $root 'src')    -Destination $proj -Recurse -Force
-        Copy-Item -LiteralPath (Join-Path $root 'config') -Destination $proj -Recurse -Force
+        Copy-WMTestConfig -Source (Join-Path $root 'config') -Destination $proj
 
         [System.IO.File]::WriteAllText((Join-Path $proj 'src\probes\Probe-TesteQueFalha.ps1'),
             "param(`$Facts, `$TimeoutSec, `$WindowDays)`r`n@{ ok = `$false; reason = 'falha proposital' }`r`n",

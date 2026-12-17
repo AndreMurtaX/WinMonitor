@@ -62,7 +62,7 @@ function New-TempProject {
     $p = Join-Path $tmp ("proj{0}" -f $script:projSeq)
     New-Item -ItemType Directory -Path $p -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $root 'src')    -Destination $p -Recurse -Force
-    Copy-Item -LiteralPath (Join-Path $root 'config') -Destination $p -Recurse -Force
+    Copy-WMTestConfig -Source (Join-Path $root 'config') -Destination $p
     New-Item -ItemType Directory -Path (Join-Path $p 'data\patrol') -Force | Out-Null
     $p
 }

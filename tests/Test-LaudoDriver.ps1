@@ -37,7 +37,7 @@ function New-Proj {
     $p = Join-Path $tmp ("p{0}" -f $script:projSeq)
     New-Item -ItemType Directory -Path $p -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $root 'src')    -Destination $p -Recurse -Force
-    Copy-Item -LiteralPath (Join-Path $root 'config') -Destination $p -Recurse -Force
+    Copy-WMTestConfig -Source (Join-Path $root 'config') -Destination $p
     New-Item -ItemType Directory -Path (Join-Path $p 'data\findings') -Force | Out-Null
     [System.IO.File]::WriteAllText((Join-Path $p "data\findings\$dia.json"), $ACHADOS, $enc)
     [System.IO.File]::WriteAllText((Join-Path $p 'src\providers\Provider-Duble.ps1'), $ProviderBody, $enc)

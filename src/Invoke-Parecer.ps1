@@ -98,6 +98,7 @@ try {
         return
     }
 
+    $semSeries = $false
     $registro = [ordered]@{
         day        = $Day
         status     = $null
@@ -123,6 +124,16 @@ try {
     if ([string]$dossie.host -ne [string]$env:COMPUTERNAME) {
         $registro.status = 'falhou'
         $registro.reason = "dossie e de '$($dossie.host)', nao desta maquina ($env:COMPUTERNAME): nao enviado ao modelo"
+    } elseif (@($dossie.series.PSObject.Properties).Count -eq 0) {
+        <#
+            Dossiê sem nenhuma série não tem o que avaliar, e não vai ao modelo
+            nem ao Telegram. Medido: um projeto de teste vazio gerou dossiê com
+            o host desta máquina (não havia rollup de onde tirar outro), e a
+            suíte pagou e entregou um parecer sobre uma máquina sem dado.
+        #>
+        $registro.status = 'falhou'
+        $registro.reason = 'dossie sem nenhuma série: nada para o modelo avaliar (nao enviado)'
+        $semSeries = $true
     } else {
         $nome = $Provider
         if ([string]::IsNullOrWhiteSpace($nome)) { $nome = if ($pc -and $pc.provider) { [string]$pc.provider } else { 'claude' } }
@@ -198,7 +209,7 @@ try {
     $entregas = New-Object System.Collections.ArrayList
     $canais = @($(if ($pc -and $pc.channels) { $pc.channels } else { @('Telegram') }))
     $relatorio = [pscustomobject]@{ kind = 'parecer'; host = [string]$dossie.host; day = $Day; window = $Day }
-    if ([string]$dossie.host -eq [string]$env:COMPUTERNAME) {
+    if ([string]$dossie.host -eq [string]$env:COMPUTERNAME -and -not $semSeries) {
         foreach ($canal in $canais) {
             $sc = Join-Path $PSScriptRoot ("notifiers\Notify-{0}.ps1" -f $canal)
             if (-not (Test-Path -LiteralPath $sc)) { [void]$entregas.Add("${canal}: canal desconhecido"); continue }

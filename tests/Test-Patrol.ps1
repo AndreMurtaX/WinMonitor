@@ -48,7 +48,7 @@ function New-ProjetoLimpo {
     $p = Join-Path $tmp $Nome
     New-Item -ItemType Directory -Path $p -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $root 'src')    -Destination $p -Recurse -Force
-    Copy-Item -LiteralPath (Join-Path $root 'config') -Destination $p -Recurse -Force
+    Copy-WMTestConfig -Source (Join-Path $root 'config') -Destination $p
     $p
 }
 

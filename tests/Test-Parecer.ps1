@@ -312,6 +312,42 @@ Assert-Null $enviado.texto 'e nada sai pelo Telegram'
 $o = & $driver -Day '2026-12-16' -Root $raizP -ProviderScript $provOk -NotifyConfigPath $tgCfg -NotifyTransporte $tgTransp 3>&1 2>&1 | Out-String
 Assert-True ($o -match 'PARECER: nao e dia \(proximo: 2026-12-20\)') "sem -Force, fora do dia declara o próximo (saída: $($o.Trim()))"
 
+<#
+    DOSSIÊ SEM NENHUMA SÉRIE NÃO VAI AO MODELO. Medido: um projeto de teste sem
+    dado nenhum gerou dossiê com o host desta máquina (não havia rollup de onde
+    tirar outro), a guarda de host deixou passar, e a suíte pagou um parecer
+    real sobre uma máquina vazia — entregue no Telegram do dono.
+#>
+$marca = Join-Path $raizP 'provedor-chamado.txt'
+$provMarca = New-ProvFalso "Set-Content -LiteralPath '$marca' -Value 'sim'; @{ ok = `$true; text = '$jsonOk'; model = 'falso'; fallback = `$false; usage = @{} }"
+$dosVazio = $dossieJson | ConvertFrom-Json
+$dosVazio.host = $env:COMPUTERNAME
+$dosVazio.series = [pscustomobject]@{}
+($dosVazio | ConvertTo-Json -Depth 12) | Set-Content -LiteralPath (Join-Path $raizP "data\dossie\$dDia.json") -Encoding UTF8
+$o = Invoke-Driver $provMarca
+Assert-True ($o -match 'PARECER: falhou - .*nenhuma série') "dossiê sem séries declara que não há o que avaliar (saída: $($o.Trim()))"
+Assert-True (-not (Test-Path -LiteralPath $marca)) 'e o provedor NÃO é chamado'
+Assert-Null $enviado.texto 'e nada sai pelo Telegram'
+
+# ---------------------------------------------------------------------------
+Start-TestGroup 'A suíte nunca alcança a API nem o Telegram de verdade'
+
+Assert-True ([string]::IsNullOrEmpty($env:ANTHROPIC_API_KEY)) 'o TestKit apaga ANTHROPIC_API_KEY do processo de teste'
+Assert-True (-not [string]::IsNullOrEmpty($env:WINMONITOR_TELEGRAM_CONFIG) -and -not (Test-Path -LiteralPath $env:WINMONITOR_TELEGRAM_CONFIG)) 'e aponta o Telegram para um arquivo que não existe'
+$cfgCopia = Join-Path $raizP 'copia-config'
+New-Item -ItemType Directory -Path (Join-Path $raizP 'cfg-origem\config') -Force | Out-Null
+'{}' | Set-Content -LiteralPath (Join-Path $raizP 'cfg-origem\config\config.json') -Encoding UTF8
+'{"claude":{"apiKey":"x"}}' | Set-Content -LiteralPath (Join-Path $raizP 'cfg-origem\config\secrets.json') -Encoding UTF8
+New-Item -ItemType Directory -Path $cfgCopia -Force | Out-Null
+Copy-WMTestConfig -Source (Join-Path $raizP 'cfg-origem\config') -Destination $cfgCopia
+Assert-True (Test-Path -LiteralPath (Join-Path $cfgCopia 'config\config.json')) 'a cópia de config para projeto de teste leva o config.json'
+Assert-True (-not (Test-Path -LiteralPath (Join-Path $cfgCopia 'config\secrets.json'))) 'mas nunca o secrets.json'
+$copiasCruas = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.ps1' -File | Select-String -Pattern ("Copy-Item[^`r`n]*'con" + "fig'") | ForEach-Object { "$($_.Filename):$($_.LineNumber)" })
+Assert-Equal 0 $copiasCruas.Count "nenhum teste copia config com Copy-Item cru (achados: $($copiasCruas -join ', '))"
+$tgPadrao = & (Join-Path $root 'src\notifiers\Notify-Telegram.ps1') -Text 'x' -Report ([pscustomobject]@{ kind = 'parecer'; host = $env:COMPUTERNAME; day = 'd'; window = 'd' }) -Config (Get-WMConfig) -Transporte { param($u, $p) throw 'NAO PODIA ENVIAR' }
+Assert-True ($tgPadrao.ok -ne $true -and [string]$tgPadrao.detail -notmatch 'NAO PODIA') "sem -CaminhoConfig, o Telegram da suíte não acha configuração e não envia (veio: $($tgPadrao.detail))"
+
+
 $estadoDepois = [IO.File]::ReadAllBytes($estadoArq)
 Assert-True ([Convert]::ToBase64String($estadoAntes) -eq [Convert]::ToBase64String($estadoDepois)) 'o estado de notificação fica intocado: o parecer não alerta'
 

@@ -626,7 +626,7 @@ try {
     $proj = Join-Path $tmp 'proj'
     New-Item -ItemType Directory -Path $proj -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $root 'src')    -Destination $proj -Recurse -Force
-    Copy-Item -LiteralPath (Join-Path $root 'config') -Destination $proj -Recurse -Force
+    Copy-WMTestConfig -Source (Join-Path $root 'config') -Destination $proj
     New-Item -ItemType Directory -Path (Join-Path $proj 'data\findings') -Force | Out-Null
     New-Item -ItemType Directory -Path (Join-Path $proj 'data\patrol')   -Force | Out-Null
 

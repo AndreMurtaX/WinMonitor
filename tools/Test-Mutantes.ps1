@@ -959,6 +959,9 @@ $mutantes = @(
     @{ id='PT-NB1'; nome='leitura decimal so quando exata';       arq='src\WinMonitor.Laudo.psm1'
        de='if ($exato) { continue }'; para='continue'; suite='Test-Parecer.ps1' }
 
+    @{ id='PT-VZ1'; nome='dossie sem series nao vai ao modelo';   arq='src\Invoke-Parecer.ps1'
+       de='} elseif (@($dossie.series.PSObject.Properties).Count -eq 0) {'; para='} elseif ($false) {'; suite='Test-Parecer.ps1' }
+
     @{ id='PT-CD1'; nome='parecer nunca derruba a cadeia';        arq='src\Invoke-Diario.ps1'
        de="declara = 'parecer'; opcional = `$true }"; para="declara = 'parecer' }"; suite='Test-Drivers.ps1' }
 )

@@ -63,7 +63,10 @@ $null = $Secrets
 $LIMITE_TELEGRAM = 4096
 
 try {
+    # WINMONITOR_TELEGRAM_CONFIG: a suíte de testes aponta para um arquivo que
+    # não existe, para que nenhum projeto de teste alcance o chat de verdade.
     $arqCfg = if ($CaminhoConfig) { $CaminhoConfig }
+              elseif ($env:WINMONITOR_TELEGRAM_CONFIG) { $env:WINMONITOR_TELEGRAM_CONFIG }
               else { Join-Path $env:USERPROFILE '.claude\winmonitor-telegram.json' }
 
     if (-not (Test-Path -LiteralPath $arqCfg)) {
