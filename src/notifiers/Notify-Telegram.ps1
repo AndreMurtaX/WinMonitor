@@ -179,7 +179,8 @@ try {
         é a mesma família de defeito que ausência virando zero.
     #>
     if ($corpo.Length -gt $LIMITE_TELEGRAM) {
-        $aviso = "`n[...] mensagem cortada no limite do Telegram; o relatorio completo esta em data\report"
+        $onde = $(if ($ehParecer) { 'o parecer completo esta em data\parecer' } else { 'o relatorio completo esta em data\report' })
+        $aviso = "`n[...] mensagem cortada no limite do Telegram; $onde"
         $corpo = $corpo.Substring(0, $LIMITE_TELEGRAM - $aviso.Length) + $aviso
     }
 

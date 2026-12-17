@@ -709,7 +709,9 @@ try {
         suíte nunca gasta crédito, mesmo com ANTHROPIC_API_KEY no ambiente.
     #>
     $ordem = @([regex]::Matches((Get-Content -LiteralPath $diario -Raw -Encoding UTF8), "nome = '([a-z-]+)'") | ForEach-Object { $_.Groups[1].Value })
-    Assert-Equal 'agregar,linha-base,avaliar,dossie,parecer,entregar' ($ordem -join ',') 'ordem: agregar, linha-base, avaliar, dossie, parecer, entregar'
+    # O parecer vem DEPOIS de entregar: o relatório do dia nunca espera pela
+    # API (até 2 x 300 s) nem morre com ela dentro do limite da tarefa.
+    Assert-Equal 'agregar,linha-base,avaliar,dossie,entregar,parecer' ($ordem -join ',') 'ordem: agregar, linha-base, avaliar, dossie, entregar, parecer'
 
     $pPar = New-TempProject
     foreach ($d in @(Get-DayIds -Count 3)) { Add-FixtureDay $pPar $d -Samples 200 -Bursts 2 -BurstLen 10 -Seed 91 }
@@ -732,6 +734,15 @@ try {
     $rcl = Invoke-Diario $pCalado
     Assert-Equal 0 $rcl.codigo 'parecer que declara "entregue" sem lastro não deixa a cadeia vermelha'
     Assert-True ($rcl.texto -match 'PARECER: falhou.*lastro') 'mas vira falha declarada: a declaração não tem lastro'
+
+    # O texto do parecer é do MODELO. Um resumo que comece com "AVISO:" não
+    # pode ser lido pela cadeia como aviso da etapa: ela chama o parecer com
+    # -Quiet e só lê a declaração.
+    $pAviso = New-TempProject
+    foreach ($d in @(Get-DayIds -Count 3)) { Add-FixtureDay $pAviso $d -Samples 200 -Bursts 2 -BurstLen 10 -Seed 95 }
+    Set-Content -LiteralPath (Join-Path $pAviso 'src\Invoke-Parecer.ps1') -Value "param([switch]`$Quiet) if (-not `$Quiet) { 'AVISO: resumo do modelo que comeca assim' }; 'PARECER: nao e dia (proximo: 2026-12-20)'" -Encoding UTF8
+    $rav = Invoke-Diario $pAviso
+    Assert-True ($rav.texto -notmatch 'PARECER: falhou') "texto do modelo começando com AVISO: não vira falha do parecer (veio: $($rav.texto))"
 
     $pSemDos = New-TempProject
     foreach ($d in @(Get-DayIds -Count 3)) { Add-FixtureDay $pSemDos $d -Samples 200 -Bursts 2 -BurstLen 10 -Seed 94 }

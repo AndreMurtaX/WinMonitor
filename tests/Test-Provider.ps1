@@ -107,39 +107,57 @@ Start-TestGroup 'O caminho HTTP de verdade (servidor local)'
     "núcleo" vira "nÃºcleo" — e a conferência de lacunas reprovaria todo
     parecer em português.
 #>
-$tcp = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback, 0)
-$tcp.Start()
-$porta = $tcp.LocalEndpoint.Port
-$corpoResp = '{"model":"claude-opus-5-5","stop_reason":"end_turn","content":[{"type":"text","text":"temperatura de núcleo da CPU"}],"usage":{"input_tokens":1,"output_tokens":1}}'
-$servidor = [powershell]::Create()
-[void]$servidor.AddScript({
-    param($tcp, $corpo)
-    $c = $tcp.AcceptTcpClient(); $s = $c.GetStream()
-    $cab = New-Object System.Collections.Generic.List[byte]
-    while (-not ($cab.Count -ge 4 -and $cab[$cab.Count - 4] -eq 13 -and $cab[$cab.Count - 3] -eq 10 -and $cab[$cab.Count - 2] -eq 13 -and $cab[$cab.Count - 1] -eq 10)) {
-        $x = $s.ReadByte(); if ($x -lt 0) { break }; $cab.Add([byte]$x)
+function Invoke-ProvedorLocal {
+    # Servidor TCP local que responde UMA vez com o status e o corpo dados.
+    param([string]$Status, [string]$Corpo)
+    $tcp = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback, 0)
+    $tcp.Start()
+    $porta = $tcp.LocalEndpoint.Port
+    $servidor = [powershell]::Create()
+    [void]$servidor.AddScript({
+        param($tcp, $corpo, $status)
+        $c = $tcp.AcceptTcpClient(); $s = $c.GetStream()
+        $cab = New-Object System.Collections.Generic.List[byte]
+        while (-not ($cab.Count -ge 4 -and $cab[$cab.Count - 4] -eq 13 -and $cab[$cab.Count - 3] -eq 10 -and $cab[$cab.Count - 2] -eq 13 -and $cab[$cab.Count - 1] -eq 10)) {
+            $x = $s.ReadByte(); if ($x -lt 0) { break }; $cab.Add([byte]$x)
+        }
+        $txt = [Text.Encoding]::ASCII.GetString($cab.ToArray())
+        $len = 0; if ($txt -match '(?im)^Content-Length:\s*(\d+)') { $len = [int]$Matches[1] }
+        $buf = New-Object byte[] ([math]::Max(1, $len)); $lido = 0
+        while ($lido -lt $len) { $n = $s.Read($buf, $lido, $len - $lido); if ($n -le 0) { break }; $lido += $n }
+        $b = [Text.Encoding]::UTF8.GetBytes($corpo)
+        $h = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 $status`r`nContent-Type: application/json`r`nContent-Length: $($b.Length)`r`nConnection: close`r`n`r`n")
+        $s.Write($h, 0, $h.Length); $s.Write($b, 0, $b.Length); $s.Flush(); $c.Close()
+    }).AddArgument($tcp).AddArgument($Corpo).AddArgument($Status)
+    $alca = $servidor.BeginInvoke()
+    $r = $null
+    try {
+        $r = & $prov -Package @{} -Config $cfg -Secrets $segredos -Settings $ajuste -Uri "http://127.0.0.1:$porta/v1/messages"
+    } catch {
+        $r = @{ ok = $false; reason = "lançou: $($_.Exception.Message)" }
+    } finally {
+        $tcp.Stop()   # desbloqueia o Accept se a chamada nem chegou a conectar
+        try { [void]$servidor.EndInvoke($alca) } catch { }
+        $servidor.Dispose()
     }
-    $txt = [Text.Encoding]::ASCII.GetString($cab.ToArray())
-    $len = 0; if ($txt -match '(?im)^Content-Length:\s*(\d+)') { $len = [int]$Matches[1] }
-    $buf = New-Object byte[] ([math]::Max(1, $len)); $lido = 0
-    while ($lido -lt $len) { $n = $s.Read($buf, $lido, $len - $lido); if ($n -le 0) { break }; $lido += $n }
-    $b = [Text.Encoding]::UTF8.GetBytes($corpo)
-    $h = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Type: application/json`r`nContent-Length: $($b.Length)`r`nConnection: close`r`n`r`n")
-    $s.Write($h, 0, $h.Length); $s.Write($b, 0, $b.Length); $s.Flush(); $c.Close()
-}).AddArgument($tcp).AddArgument($corpoResp)
-$alca = $servidor.BeginInvoke()
-$r = $null
-try {
-    $r = & $prov -Package @{} -Config $cfg -Secrets $segredos -Settings $ajuste -Uri "http://127.0.0.1:$porta/v1/messages"
-} catch {
-    $r = @{ ok = $false; reason = "lançou: $($_.Exception.Message)" }
-} finally {
-    $tcp.Stop()   # desbloqueia o Accept se a chamada nem chegou a conectar
-    try { [void]$servidor.EndInvoke($alca) } catch { }
-    $servidor.Dispose()
+    $r
 }
+
+$r = Invoke-ProvedorLocal '200 OK' '{"model":"claude-opus-5-5","stop_reason":"end_turn","content":[{"type":"text","text":"temperatura de núcleo da CPU"}],"usage":{"input_tokens":1,"output_tokens":1}}'
 Assert-True ($r.ok -eq $true) "a chamada HTTP local responde (motivo: $($r.reason))"
 Assert-Equal 'temperatura de núcleo da CPU' ([string]$r.text) 'resposta sem charset é lida como UTF-8, não Latin-1'
+
+# O motivo de um 4xx está no CORPO. Medido: "(400) Solicitação Incorreta"
+# escondia "Your credit balance is too low", e só um script à parte o revelou.
+$r = Invoke-ProvedorLocal '400 Bad Request' '{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the Anthropic API."}}'
+Assert-True ($r.ok -eq $false) 'um 400 é falha'
+Assert-True ([string]$r.reason -match 'credit balance is too low') "e o motivo traz a mensagem da API (veio: $($r.reason))"
+Assert-True ([string]$r.reason -notmatch 'chave-de-teste') 'sem nunca vazar a chave no motivo'
+
+# O dossiê vai compacto: indentado, ele dobrava de tamanho em tokens.
+$null = & $prov -Package @{ a = @{ b = 1; c = @(1, 2) } } -Config $cfg -Secrets $segredos -Settings $ajuste -Transporte (New-Transporte (New-Resposta))
+$conteudo = [string](($captura.pedido.json | ConvertFrom-Json).messages[0].content)
+Assert-True ($conteudo -notmatch "`n") "o pacote vai em JSON compacto, sem quebras de linha (veio: $conteudo)"
 
 
 Show-TestSummary

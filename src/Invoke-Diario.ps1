@@ -16,7 +16,7 @@
 
     A ORDEM, E POR QUE ELA IMPORTA
     ------------------------------
-    Agregar -> linha-base -> avaliar -> entregar. Cada etapa le o que a
+    Agregar -> linha-base -> avaliar -> dossie -> entregar -> parecer. Cada etapa le o que a
     anterior gravou, e pular uma faz a seguinte trabalhar sobre dado velho SEM
     ERRO NENHUM - que e a forma de falha que este projeto inteiro existe para
     nao ter.
@@ -95,8 +95,15 @@ $etapas = @(
        args = @{ IfMissing = $true; Reason = 'primeira linha-base, congelada pela cadeia diaria ao atingir a elegibilidade' } }
     @{ nome = 'avaliar';    script = 'Invoke-Rules.ps1';  produz = 'findings' }
     @{ nome = 'dossie';     script = 'Invoke-Dossie.ps1'; produz = 'dossie'   }
-    @{ nome = 'parecer';    script = 'Invoke-Parecer.ps1'; declara = 'parecer'; opcional = $true }
     @{ nome = 'entregar';   script = 'Invoke-Report.ps1'; produz = 'report'   }
+    <#
+        O parecer vem DEPOIS de entregar: o relatorio do dia nunca espera pela
+        API nem morre com ela. -Quiet: a saida do parecer traz o texto do
+        MODELO, e um resumo que comecasse com 'AVISO:' seria lido pela cadeia
+        como aviso da etapa; com -Quiet so sai a declaracao.
+    #>
+    @{ nome = 'parecer';    script = 'Invoke-Parecer.ps1'; declara = 'parecer'; opcional = $true
+       args = @{ Quiet = $true } }
 )
 
 <#

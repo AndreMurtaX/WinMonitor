@@ -56,7 +56,8 @@ $corpo = [ordered]@{
     max_tokens = [int]$cfg.maxTokens
     system     = $SystemPrompt
     messages   = @(
-        @{ role = 'user'; content = (ConvertTo-Json -InputObject $Package -Depth 14) }
+        # Compacto: indentado, o dossiê quase dobrava em tokens de entrada.
+        @{ role = 'user'; content = (ConvertTo-Json -InputObject $Package -Depth 14 -Compress) }
     )
     fallbacks  = 'default'
 }
@@ -93,7 +94,29 @@ try {
         $resp = [System.Text.Encoding]::UTF8.GetString($web.RawContentStream.ToArray()) | ConvertFrom-Json
     }
 } catch {
-    return @{ ok = $false; reason = "chamada falhou: $($_.Exception.Message)" }
+    <#
+        O motivo de um 4xx/5xx está no CORPO da resposta, não na mensagem da
+        exceção. Medido: "(400) Solicitação Incorreta" escondia "Your credit
+        balance is too low". O corpo é JSON de erro da API; a chave só vai no
+        cabeçalho da requisição e nunca aparece aqui.
+    #>
+    $motivo = $_.Exception.Message
+    $detalhe = $null
+    try {
+        $wr = $_.Exception.Response
+        if ($wr) {
+            $leitor = New-Object System.IO.StreamReader($wr.GetResponseStream(), [System.Text.Encoding]::UTF8)
+            $bruto = $leitor.ReadToEnd()
+            $leitor.Dispose()
+            try { $detalhe = [string]($bruto | ConvertFrom-Json).error.message } catch { }
+            if ([string]::IsNullOrWhiteSpace($detalhe) -and $bruto) { $detalhe = $bruto.Substring(0, [math]::Min(300, $bruto.Length)) }
+        }
+    } catch { }
+    if (-not $detalhe -and $_.ErrorDetails -and $_.ErrorDetails.Message) {
+        try { $detalhe = [string]($_.ErrorDetails.Message | ConvertFrom-Json).error.message } catch { $detalhe = [string]$_.ErrorDetails.Message }
+    }
+    if ($detalhe) { $motivo = "$motivo - $detalhe" }
+    return @{ ok = $false; reason = "chamada falhou: $motivo" }
 }
 if ($null -eq $resp) { return @{ ok = $false; reason = 'chamada falhou: resposta vazia' } }
 

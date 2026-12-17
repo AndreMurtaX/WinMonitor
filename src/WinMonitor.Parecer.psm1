@@ -244,6 +244,34 @@ function Test-WMParecer {
     $num = Test-WMNumbersInText -Text $texto -Allowed $permitidos -Literals $literais.ToArray() -Tolerance $Tolerance
     foreach ($o in @($num.orphans)) { [void]$v.Add("número: '$o' não está no dossiê") }
 
+    <#
+        NÚMERO COM UNIDADE É MEDIDA. Contagens (n7, n30, n90, nTrend, dias,
+        semanas) e medidas dividem o mesmo conjunto acima, e cada valor libera
+        uma faixa em volta: no dossiê real, 55 dos inteiros de 0 a 100 passavam
+        só por coincidir com alguma contagem — um '73 °C' inventado passaria.
+        Número seguido de °C, MHz, GB, MB, W ou % precisa bater com uma MEDIDA:
+        today, medianas, diferença para a linha-base, inclinação ou degrau.
+    #>
+    $medidas = New-Object System.Collections.Generic.HashSet[double]
+    foreach ($k in (Get-WMPropsOf $series)) {
+        $s = Get-WMValOf $series $k
+        $vals = @(foreach ($f in 'today', 'med7', 'med30', 'med90', 'vsBaseline', 'slopePerMonth') { Get-WMValOf $s $f })
+        $deg = Get-WMValOf $s 'levelShift'
+        if ($deg) { $vals += (Get-WMValOf $deg 'before'); $vals += (Get-WMValOf $deg 'after') }
+        foreach ($x in $vals) {
+            if ($null -eq $x) { continue }
+            [void]$medidas.Add([double]$x); [void]$medidas.Add([math]::Abs([double]$x))
+        }
+    }
+    $comUnidade = @([regex]::Matches($texto, '(?<![\w.,])-?\d+(?:[.,]\d+)*\s*(?:°\s?C|ºC|MHz|GHz|GB|MB|TB|W\b|%)') | ForEach-Object { $_.Value })
+    if ($comUnidade.Count -gt 0) {
+        $numU = Test-WMNumbersInText -Text ($comUnidade -join ' ; ') -Allowed $medidas -Literals @() -Tolerance $Tolerance
+        foreach ($o in @($numU.orphans)) {
+            if (@($num.orphans) -contains $o) { continue }
+            [void]$v.Add("número: '$o' com unidade não é medida do dossiê (só uma contagem tem esse valor)")
+        }
+    }
+
     @{ ok = ($v.Count -eq 0); violations = $v.ToArray() }
 }
 

@@ -373,6 +373,12 @@ function New-WMDossier {
     foreach ($fa in (Get-WMArquivosDoDia -Dir (& $dir 'findings') -Ini $dFim.AddDays(-90) -Fim $dFim)) {
         $f = Read-WMJsonSafe $fa.path
         if (-not $f) { continue }
+        <#
+            So blind = $true EXPLICITO conta. Diferente de Test-WMBlind (Report),
+            que, sem o campo, cai em 'not complete': achados gravados antes da
+            correcao do cego (commit 5065353) nao tem blind, e ler 'incompleto'
+            como cegueira traria de volta o falso 'cego todo dia' para o dossie.
+        #>
         if ((ConvertTo-WMDia $fa.day) -ge $d30 -and (Get-WMProp $f @('coverage', 'blind')) -eq $true) { $cegos++ }
         $ids = @($f.findings | Where-Object { $_ } | ForEach-Object { [string]$_.ruleId } | Select-Object -Unique)
         foreach ($id in $ids) {

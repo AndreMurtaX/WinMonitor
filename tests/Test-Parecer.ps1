@@ -102,10 +102,25 @@ Assert-True (Test-Viola (Test-WMParecer -Parecer $p -Dossier $dos) 'forma:') 'ca
 $p = Get-Parecer; (Get-Area $p 'gpu').evidencias = @('temperatura em 77,9 °C na carga alta')
 $r = Test-WMParecer -Parecer $p -Dossier $dos
 Assert-True (Test-Viola $r 'número:') "número que não está no dossiê reprova (violações: $($r.violations -join ' | '))"
+# Sem unidade, a tolerância é a única trava: 77,9 está a 2,6% de n90 = 80.
+# Passa com 5% (a do laudo), reprova com os 2% do parecer.
+$p = Get-Parecer; (Get-Area $p 'gpu').evidencias = @('índice de carga em 77,9 na janela')
+$r = Test-WMParecer -Parecer $p -Dossier $dos
+Assert-True (Test-Viola $r 'número:') "sem unidade, 77,9 contra 80 reprova: a tolerância é 2%, não 5% (violações: $($r.violations -join ' | '))"
 
 $p = Get-Parecer; (Get-Area $p 'memoria').evidencias = @('pool paginado subindo cerca de 121 MB por mês')
 $r = Test-WMParecer -Parecer $p -Dossier $dos
 Assert-True ($r.ok -eq $true) "arredondamento de 120,5 para 121 passa (violações: $($r.violations -join ' | '))"
+
+# Número com unidade de medida é MEDIDA: não pode se apoiar numa contagem
+# (n90 = 88 não licencia "88 °C"). Medido no dossiê real: 55 dos inteiros de
+# 0 a 100 passavam por coincidir com alguma contagem.
+$p = Get-Parecer; (Get-Area $p 'gpu').evidencias = @('temperatura de 88 °C na carga alta')
+$r = Test-WMParecer -Parecer $p -Dossier $dos
+Assert-True (Test-Viola $r 'número:') "temperatura igual a uma contagem do dossiê reprova (violações: $($r.violations -join ' | '))"
+$p = Get-Parecer; (Get-Area $p 'memoria').evidencias = @('88 dias com dado em 90')
+$r = Test-WMParecer -Parecer $p -Dossier $dos
+Assert-True ($r.ok -eq $true) "a mesma contagem sem unidade continua passando (violações: $($r.violations -join ' | '))"
 
 # '45.067' é ambíguo em pt-BR: milhar (45067) ou decimal (45,067). Medido no
 # primeiro parecer real: o modelo copiou -45.067 do dossiê e a conferência,
@@ -188,6 +203,8 @@ Assert-True (-not ($cap.texto -match 'Veredito')) 'sem veredito nem achados do r
 $rt = & $notTg -Text "RESUMO`nCPU: estavel" -Report $relPar -Config (Get-WMConfig) -CaminhoConfig $tgArq -Transporte $tr
 Assert-Equal 2 $cap.n 'parecer igual ao anterior sai de novo: é semanal, não repetição diária'
 Assert-True (-not (Test-Path -LiteralPath (Join-Path $tgDir 'winmonitor-telegram-ultimo.txt'))) 'e não mexe no "último enviado" do relatório diário'
+$rt = & $notTg -Text ('x' * 5000) -Report $relPar -Config (Get-WMConfig) -CaminhoConfig $tgArq -Transporte $tr
+Assert-True ($cap.texto -match 'data\\parecer$') "parecer cortado aponta para data\parecer, não para o relatório (fim: $($cap.texto.Substring($cap.texto.Length - 60)))"
 Remove-Item -LiteralPath $tgDir -Recurse -Force -ErrorAction SilentlyContinue
 
 # ---------------------------------------------------------------------------
@@ -328,6 +345,26 @@ $o = Invoke-Driver $provMarca
 Assert-True ($o -match 'PARECER: falhou - .*nenhuma série') "dossiê sem séries declara que não há o que avaliar (saída: $($o.Trim()))"
 Assert-True (-not (Test-Path -LiteralPath $marca)) 'e o provedor NÃO é chamado'
 Assert-Null $enviado.texto 'e nada sai pelo Telegram'
+($dosAqui | ConvertTo-Json -Depth 12) | Set-Content -LiteralPath (Join-Path $raizP "data\dossie\$dDia.json") -Encoding UTF8
+
+# Recusa é o modelo DIZENDO que não responde: rejeitado, não falha de chamada.
+# Rejeitado segura a semana (Test-WMParecerDue), e a recusa não se repete todo dia.
+$provRecusa = New-ProvFalso "@{ ok = `$false; reason = 'o modelo recusou a requisição (categoria: cyber)' }"
+$o = Invoke-Driver $provRecusa
+Assert-True ($o -match 'PARECER: rejeitado - o modelo recusou') "recusa do modelo é declarada como rejeitado (saída: $($o.Trim()))"
+Assert-Equal 'rejeitado' (Read-Registro).status 'e gravada como rejeitado'
+
+# Truncado em max_tokens: a nova tentativa vai com o dobro do teto, não igual.
+$provCurto = New-ProvFalso "if ([int]`$Settings.maxTokens -lt 20000) { @{ ok = `$false; reason = 'resposta truncada em max_tokens; aumente maxTokens' } } else { @{ ok = `$true; text = '$jsonOk'; model = 'falso'; fallback = `$false; usage = @{} } }"
+$o = Invoke-Driver $provCurto
+Assert-True ($o -match "PARECER: entregue $dDia") "resposta truncada tenta de novo com teto maior e é entregue (saída: $($o.Trim()))"
+Assert-Equal 2 ([int](Read-Registro).attempts) 'na segunda tentativa'
+
+# -DryRun não custa nada: monta o pacote mesmo fora do dia de parecer.
+Set-Parecer '2026-12-13' 'aceito'
+Assert-True (-not (Test-WMParecerDue -Root $raizP -Day '2026-12-16' -Config $cfgP).due) 'pré-condição: 2026-12-16 não é dia de parecer'
+$o = & $driver -Day '2026-12-16' -Root $raizP -DryRun -ProviderScript $provBoom -NotifyConfigPath $tgCfg -NotifyTransporte $tgTransp 3>&1 2>&1 | Out-String
+Assert-True ($o -match 'PARECER: dry-run') "-DryRun sem -Force monta o pacote mesmo fora do dia (saída: $($o.Trim()))"
 
 # ---------------------------------------------------------------------------
 Start-TestGroup 'A suíte nunca alcança a API nem o Telegram de verdade'

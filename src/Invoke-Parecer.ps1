@@ -66,7 +66,8 @@ try {
     $pc = $cfg.parecer
 
     # --- é dia? ---------------------------------------------------------------
-    if (-not $Force) {
+    # -DryRun não chama provedor nem custa nada: monta o pacote em qualquer dia.
+    if (-not $Force -and -not $DryRun) {
         if (-not $pc -or $pc.enabled -ne $true) { 'PARECER: nao e dia (desligado em config: parecer.enabled)'; return }
         $due = Test-WMParecerDue -Root $Root -Day $Day -Config $cfg
         if (-not $due.due) { "PARECER: nao e dia (proximo: $($due.next))"; return }
@@ -144,18 +145,33 @@ try {
         $maxTent = 1 + $(if ($pc -and $null -ne $pc.maxRetries) { [int]$pc.maxRetries } else { 1 })
         $entrada = $dossie
         $rejeitados = New-Object System.Collections.ArrayList
+        $ajusteAtual = $pc.claude
 
         for ($t = 1; $t -le $maxTent; $t++) {
             $registro.attempts = $t
             $argsProv = @{ Package = $entrada; Config = $cfg; Secrets = $segredos; SystemPrompt = $sistema; Schema = $esquema }
-            if ($ProviderScript -or $nome -eq 'claude') { $argsProv.Settings = $pc.claude }
+            if ($ProviderScript -or $nome -eq 'claude') { $argsProv.Settings = $ajusteAtual }
             $r = $null
             try { $r = & $script @argsProv } catch { $r = @{ ok = $false; reason = "provedor lançou exceção: $($_.Exception.Message)" } }
             if ($null -eq $r) { $r = @{ ok = $false; reason = 'provedor não devolveu nada' } }
 
             if (-not $r.ok) {
-                $registro.status = 'falhou'
-                $registro.reason = [string]$r.reason
+                $motivo = [string]$r.reason
+                <#
+                    Truncado em max_tokens: tentar de novo com o MESMO teto
+                    truncaria de novo. A nova tentativa vai com o dobro.
+                #>
+                if ($motivo -match 'truncada em max_tokens' -and $t -lt $maxTent -and $ajusteAtual) {
+                    $novo = [ordered]@{}
+                    foreach ($pp in $ajusteAtual.PSObject.Properties) { $novo[$pp.Name] = $pp.Value }
+                    $novo.maxTokens = 2 * [int]$ajusteAtual.maxTokens
+                    $ajusteAtual = [pscustomobject]$novo
+                    continue
+                }
+                # Recusa é o modelo dizendo que não responde: rejeitado, e
+                # rejeitado segura a semana (não se repete todo dia).
+                $registro.status = $(if ($motivo -match '^o modelo recusou') { 'rejeitado' } else { 'falhou' })
+                $registro.reason = $motivo
                 break
             }
             $registro.model    = [string]$r.model

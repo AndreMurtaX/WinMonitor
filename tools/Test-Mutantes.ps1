@@ -962,8 +962,29 @@ $mutantes = @(
     @{ id='PT-VZ1'; nome='dossie sem series nao vai ao modelo';   arq='src\Invoke-Parecer.ps1'
        de='} elseif (@($dossie.series.PSObject.Properties).Count -eq 0) {'; para='} elseif ($false) {'; suite='Test-Parecer.ps1' }
 
+    @{ id='PT-UN1'; nome='numero com unidade e medida'; arq='src\WinMonitor.Parecer.psm1'
+       de='if ($comUnidade.Count -gt 0) {'; para='if ($false) {'; suite='Test-Parecer.ps1' }
+
+    @{ id='PT-RF1'; nome='recusa e rejeitado'; arq='src\Invoke-Parecer.ps1'
+       de='if ($motivo -match ''^o modelo recusou'') { ''rejeitado'' }'; para='if ($motivo -match ''^o modelo recusou'') { ''falhou'' }'; suite='Test-Parecer.ps1' }
+
+    @{ id='PT-TR1'; nome='truncado tenta com o dobro'; arq='src\Invoke-Parecer.ps1'
+       de='$novo.maxTokens = 2 * [int]$ajusteAtual.maxTokens'; para='$novo.maxTokens = [int]$ajusteAtual.maxTokens'; suite='Test-Parecer.ps1' }
+
+    @{ id='PT-DR1'; nome='dry-run em qualquer dia'; arq='src\Invoke-Parecer.ps1'
+       de='if (-not $Force -and -not $DryRun) {'; para='if (-not $Force) {'; suite='Test-Parecer.ps1' }
+
+    @{ id='PT-PV4'; nome='motivo do 4xx vem do corpo'; arq='src\providers\Provider-Claude.ps1'
+       de='if ($detalhe) { $motivo = "$motivo - $detalhe" }'; para=''; suite='Test-Provider.ps1' }
+
+    @{ id='PT-PV5'; nome='pacote compacto'; arq='src\providers\Provider-Claude.ps1'
+       de='-Depth 14 -Compress)'; para='-Depth 14)'; suite='Test-Provider.ps1' }
+
+    @{ id='PT-QT1'; nome='cadeia chama o parecer calado'; arq='src\Invoke-Diario.ps1'
+       de='args = @{ Quiet = $true } }'; para='args = @{} }'; suite='Test-Drivers.ps1' }
+
     @{ id='PT-CD1'; nome='parecer nunca derruba a cadeia';        arq='src\Invoke-Diario.ps1'
-       de="declara = 'parecer'; opcional = `$true }"; para="declara = 'parecer' }"; suite='Test-Drivers.ps1' }
+       de="declara = 'parecer'; opcional = `$true"; para="declara = 'parecer'; opcional = `$false"; suite='Test-Drivers.ps1' }
 )
 
 if ($Somente) { $mutantes = @($mutantes | Where-Object { $_.id -like "*$Somente*" }) }

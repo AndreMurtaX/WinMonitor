@@ -111,7 +111,7 @@ param(
     #>
     [switch]$SemSombra,
     [int]$BateriaTimeoutSec = 9000,
-    [int]$MutantesMin = 137,
+    [int]$MutantesMin = 144,
     <#
         Pisos das duas varreduras, pela mesma razão do piso por suíte: varredura
         que encolhe fica vacuamente verde. Medido: reduzir a guarda de LF a
@@ -234,11 +234,11 @@ $suites = @(
     @{ file = 'Test-Report.ps1';      min = 145 }
     @{ file = 'Test-Exam.ps1';        min = 129 }
     @{ file = 'Test-Gate.ps1';        min = 143 }
-    @{ file = 'Test-Drivers.ps1';     min = 136 }
+    @{ file = 'Test-Drivers.ps1';     min = 137 }
     @{ file = 'Test-Patrol.ps1';      min = 52  }
     @{ file = 'Test-Dossie.ps1';      min = 79  }
-    @{ file = 'Test-Provider.ps1';    min = 28  }
-    @{ file = 'Test-Parecer.ps1';     min = 80  }
+    @{ file = 'Test-Provider.ps1';    min = 32  }
+    @{ file = 'Test-Parecer.ps1';     min = 90  }
 )
 
 if ($SuiteSpec) {
