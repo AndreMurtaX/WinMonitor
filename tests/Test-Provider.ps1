@@ -98,5 +98,49 @@ $r = & $prov -Package @{} -Config $cfg -Secrets $semChave -Settings $ajuste -Tra
 $env:ANTHROPIC_API_KEY = $envAntes
 Assert-True ($r.ok -eq $false -and [string]$r.reason -match '^sem chave') 'sem chave, recusa antes de chamar'
 
+# ---------------------------------------------------------------------------
+Start-TestGroup 'O caminho HTTP de verdade (servidor local)'
+<#
+    Todo o resto passa por -Transporte e nunca exercita a decodificação. Aqui
+    um servidor TCP local responde como a API, com Content-Type sem charset:
+    no PowerShell 5.1, Invoke-RestMethod decodifica isso como Latin-1 e
+    "núcleo" vira "nÃºcleo" — e a conferência de lacunas reprovaria todo
+    parecer em português.
+#>
+$tcp = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback, 0)
+$tcp.Start()
+$porta = $tcp.LocalEndpoint.Port
+$corpoResp = '{"model":"claude-opus-5-5","stop_reason":"end_turn","content":[{"type":"text","text":"temperatura de núcleo da CPU"}],"usage":{"input_tokens":1,"output_tokens":1}}'
+$servidor = [powershell]::Create()
+[void]$servidor.AddScript({
+    param($tcp, $corpo)
+    $c = $tcp.AcceptTcpClient(); $s = $c.GetStream()
+    $cab = New-Object System.Collections.Generic.List[byte]
+    while (-not ($cab.Count -ge 4 -and $cab[$cab.Count - 4] -eq 13 -and $cab[$cab.Count - 3] -eq 10 -and $cab[$cab.Count - 2] -eq 13 -and $cab[$cab.Count - 1] -eq 10)) {
+        $x = $s.ReadByte(); if ($x -lt 0) { break }; $cab.Add([byte]$x)
+    }
+    $txt = [Text.Encoding]::ASCII.GetString($cab.ToArray())
+    $len = 0; if ($txt -match '(?im)^Content-Length:\s*(\d+)') { $len = [int]$Matches[1] }
+    $buf = New-Object byte[] ([math]::Max(1, $len)); $lido = 0
+    while ($lido -lt $len) { $n = $s.Read($buf, $lido, $len - $lido); if ($n -le 0) { break }; $lido += $n }
+    $b = [Text.Encoding]::UTF8.GetBytes($corpo)
+    $h = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Type: application/json`r`nContent-Length: $($b.Length)`r`nConnection: close`r`n`r`n")
+    $s.Write($h, 0, $h.Length); $s.Write($b, 0, $b.Length); $s.Flush(); $c.Close()
+}).AddArgument($tcp).AddArgument($corpoResp)
+$alca = $servidor.BeginInvoke()
+$r = $null
+try {
+    $r = & $prov -Package @{} -Config $cfg -Secrets $segredos -Settings $ajuste -Uri "http://127.0.0.1:$porta/v1/messages"
+} catch {
+    $r = @{ ok = $false; reason = "lançou: $($_.Exception.Message)" }
+} finally {
+    $tcp.Stop()   # desbloqueia o Accept se a chamada nem chegou a conectar
+    try { [void]$servidor.EndInvoke($alca) } catch { }
+    $servidor.Dispose()
+}
+Assert-True ($r.ok -eq $true) "a chamada HTTP local responde (motivo: $($r.reason))"
+Assert-Equal 'temperatura de núcleo da CPU' ([string]$r.text) 'resposta sem charset é lida como UTF-8, não Latin-1'
+
+
 Show-TestSummary
 exit (Get-TestExitCode)

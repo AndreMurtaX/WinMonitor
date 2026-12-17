@@ -103,8 +103,14 @@ function Get-WMNumerosDeep {
     foreach ($k in (Get-WMPropsOf $Node)) { Get-WMNumerosDeep -Node (Get-WMValOf $Node $k) -Depth ($Depth + 1) }
 }
 
+<#
+    Com -Dossier, o texto termina com as lacunas DO DOSSIÊ (séries sem
+    tendência, o que nunca foi medido), escritas pelo WinMonitor e não pelo
+    modelo: uma área "estável" não chega ao leitor sem dizer o que ficou sem
+    lastro. A conferência de números chama sem -Dossier (o texto do modelo).
+#>
 function Get-WMParecerText {
-    param([Parameter(Mandatory)]$Parecer)
+    param([Parameter(Mandatory)]$Parecer, $Dossier)
     $l = New-Object System.Collections.ArrayList
     [void]$l.Add([string]$Parecer.resumo)
     foreach ($a in @($Parecer.areas)) {
@@ -120,6 +126,12 @@ function Get-WMParecerText {
         [void]$l.Add('')
         [void]$l.Add('Lacunas:')
         foreach ($x in $lac) { [void]$l.Add("  - $x") }
+    }
+    $gaps = @($(if ($Dossier) { $Dossier.gaps }) | Where-Object { $_ })
+    if ($gaps.Count -gt 0) {
+        [void]$l.Add('')
+        [void]$l.Add('Sem lastro no dossiê (declarado pelo WinMonitor):')
+        foreach ($x in $gaps) { [void]$l.Add("  - $x") }
     }
     $l -join "`r`n"
 }
@@ -185,8 +197,14 @@ function Test-WMParecer {
 
         # --- deteriorando ---
         if ($estado -eq 'deteriorando') {
-            $sig = @($porAreaSeries[$n] | Where-Object { $_ -and (Get-WMValOf $_ 'significant') -eq $true }).Count -gt 0
-            if (-not $sig) { [void]$v.Add("deteriorando: a área '$n' não tem série com tendência significativa no dossiê") }
+            # Significativa E no sentido em que a série piora (worse); dossiê
+            # antigo sem worse aceita qualquer sentido.
+            $sig = @($porAreaSeries[$n] | Where-Object {
+                if (-not $_ -or (Get-WMValOf $_ 'significant') -ne $true) { return $false }
+                $pi = [string](Get-WMValOf $_ 'worse'); $tr = [string](Get-WMValOf $_ 'trend')
+                (-not $pi) -or ($pi -eq 'up' -and $tr -eq 'subindo') -or ($pi -eq 'down' -and $tr -eq 'descendo')
+            }).Count -gt 0
+            if (-not $sig) { [void]$v.Add("deteriorando: a área '$n' não tem série piorando de forma significativa no dossiê") }
         }
     }
 
@@ -241,6 +259,23 @@ function Test-WMParecer {
     Não roda de novo num dia que já tem parecer ACEITO: a cadeia pode rodar duas
     vezes no mesmo dia, e o mesmo parecer não deve chegar duas vezes.
 #>
+<#
+    Um registro recente segura a semana quando o modelo foi ouvido (aceito ou
+    rejeitado pela conferência) ou quando a falha é de configuração (sem chave,
+    dossiê de outra máquina), que se repetiria igual todo dia. Falha de
+    chamada (rede, 529, truncamento, recusa) não é parecer: o dia seguinte
+    tenta de novo, senão a semana fica sem parecer até o próximo domingo.
+#>
+function Test-WMParecerConta {
+    param([string]$Path)
+    $r = $null
+    try { $r = Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return $true }
+    $st = [string]$r.status
+    if ($st -eq 'aceito' -or $st -eq 'rejeitado') { return $true }
+    if ($st -eq 'falhou') { return ([string]$r.reason -match '^(sem chave|dossie e de)') }
+    $true
+}
+
 function Test-WMParecerDue {
     param(
         [Parameter(Mandatory)][string]$Root,
@@ -268,7 +303,8 @@ function Test-WMParecerDue {
     if (Test-Path -LiteralPath $dir) {
         $recentes = @(Get-ChildItem -LiteralPath $dir -Filter '*.json' -File |
             Where-Object { $_.BaseName -match '^\d{4}-\d{2}-\d{2}$' } |
-            Where-Object { ($d = [datetime]::ParseExact($_.BaseName, 'yyyy-MM-dd', $inv)) -ge $dia.AddDays(-7) -and $d -lt $dia })
+            Where-Object { ($d = [datetime]::ParseExact($_.BaseName, 'yyyy-MM-dd', $inv)) -ge $dia.AddDays(-7) -and $d -lt $dia } |
+            Where-Object { Test-WMParecerConta $_.FullName })
     }
     if ($recentes.Count -eq 0) { return @{ due = $true; reason = 'nenhum parecer nos 7 dias anteriores'; next = $proximo } }
     @{ due = $false; reason = "parecer de $($recentes[-1].BaseName) ainda vale"; next = $proximo }

@@ -944,6 +944,18 @@ $mutantes = @(
     @{ id='PT-PV2'; nome='fallback por recusa ligado';            arq='src\providers\Provider-Claude.ps1'
        de="    fallbacks  = 'default'"; para=''; suite='Test-Provider.ps1' }
 
+    @{ id='PT-PV3'; nome='resposta lida como UTF-8';              arq='src\providers\Provider-Claude.ps1'
+       de='[System.Text.Encoding]::UTF8.GetString($web.RawContentStream.ToArray())'; para='$web.Content'; suite='Test-Provider.ps1' }
+
+    @{ id='PT-DU2'; nome='chamada que falhou nao segura a semana'; arq='src\WinMonitor.Parecer.psm1'
+       de='if ($st -eq ''falhou'') { return ([string]$r.reason -match ''^(sem chave|dossie e de)'') }'; para='if ($st -eq ''falhou'') { return $true }'; suite='Test-Parecer.ps1' }
+
+    @{ id='PT-DT2'; nome='deteriorando olha o sentido';           arq='src\WinMonitor.Parecer.psm1'
+       de='(-not $pi) -or ('; para='$true -or ('; suite='Test-Parecer.ps1' }
+
+    @{ id='PT-GP1'; nome='lacunas do dossie vao no texto';        arq='src\WinMonitor.Parecer.psm1'
+       de='$gaps = @($(if ($Dossier) { $Dossier.gaps }) | Where-Object { $_ })'; para='$gaps = @()'; suite='Test-Parecer.ps1' }
+
     @{ id='PT-CD1'; nome='parecer nunca derruba a cadeia';        arq='src\Invoke-Diario.ps1'
        de="declara = 'parecer'; opcional = `$true }"; para="declara = 'parecer' }"; suite='Test-Drivers.ps1' }
 )

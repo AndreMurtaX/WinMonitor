@@ -26,8 +26,9 @@
 
     Costuras (nenhuma muda o comportamento em produção):
       -Settings    substitui $Config.laudo.claude (o parecer usa a sua seção).
+      -Uri         endereço da API; o teste aponta para um servidor local.
       -Transporte  recebe (uri, headers, json) e devolve a resposta já
-                   desserializada, no lugar de Invoke-RestMethod. Os testes
+                   desserializada, no lugar de Invoke-WebRequest. Os testes
                    usam isto para nunca fazer rede.
 #>
 param(
@@ -37,7 +38,8 @@ param(
     [string]$SystemPrompt,
     $Schema,
     $Settings,
-    [scriptblock]$Transporte
+    [scriptblock]$Transporte,
+    [string]$Uri = 'https://api.anthropic.com/v1/messages'
 )
 
 $cfg = if ($Settings) { $Settings } else { $Config.laudo.claude }
@@ -66,7 +68,6 @@ if ($Schema) { $saida.format = [ordered]@{ type = 'json_schema'; schema = $Schem
 if ($saida.Count -gt 0) { $corpo.output_config = $saida }
 
 $json = ConvertTo-Json -InputObject ([pscustomobject]$corpo) -Depth 20
-$uri  = 'https://api.anthropic.com/v1/messages'
 $cabecalhos = @{
     'x-api-key'         = $chave
     'anthropic-version' = '2026-10-21'
@@ -75,13 +76,21 @@ $cabecalhos = @{
 
 try {
     if ($Transporte) {
-        $resp = & $Transporte $uri $cabecalhos $json
+        $resp = & $Transporte $Uri $cabecalhos $json
     } else {
-        $resp = Invoke-RestMethod -Method Post -Uri $uri -Headers $cabecalhos `
+        <#
+            Bytes decodificados aqui como UTF-8, nunca pelo cabeçalho: no
+            PowerShell 5.1, uma resposta application/json sem charset sai de
+            Invoke-RestMethod como Latin-1, e todo acento do parecer vira lixo
+            (a conferência de lacunas reprovaria todos). O teste com servidor
+            local prova isto.
+        #>
+        $web = Invoke-WebRequest -Method Post -Uri $Uri -Headers $cabecalhos -UseBasicParsing `
             -ContentType 'application/json' `
             -Body ([System.Text.Encoding]::UTF8.GetBytes($json)) `
             -TimeoutSec ([int]$cfg.timeoutSec) `
             -ErrorAction Stop
+        $resp = [System.Text.Encoding]::UTF8.GetString($web.RawContentStream.ToArray()) | ConvertFrom-Json
     }
 } catch {
     return @{ ok = $false; reason = "chamada falhou: $($_.Exception.Message)" }

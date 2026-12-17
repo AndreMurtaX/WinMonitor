@@ -124,6 +124,18 @@ $p = Get-Parecer; (Get-Area $p 'memoria').estado = 'deteriorando'
 $r = Test-WMParecer -Parecer $p -Dossier $dos
 Assert-True ($r.ok -eq $true) 'memória deteriorando COM série significativa passa'
 
+# Direção: espaço livre SUBINDO de forma significativa não é deterioração.
+$dosMelhor = $dossieJson | ConvertFrom-Json
+$vd = $dosMelhor.series.'vol.D:.freeGB'
+$vd.trend = 'subindo'; $vd.slopePerMonth = 202.03; $vd.tStat = 12.06
+$vd | Add-Member -NotePropertyName worse -NotePropertyValue 'down'
+$r = Test-WMParecer -Parecer (Get-Parecer) -Dossier $dosMelhor
+Assert-True (Test-Viola $r 'deteriorando:') 'armazenamento deteriorando com o espaço livre SUBINDO reprova'
+$dosPior = $dossieJson | ConvertFrom-Json
+$dosPior.series.'vol.D:.freeGB' | Add-Member -NotePropertyName worse -NotePropertyValue 'down'
+$r = Test-WMParecer -Parecer (Get-Parecer) -Dossier $dosPior
+Assert-True (-not (Test-Viola $r 'deteriorando:')) 'e com o espaço livre caindo passa'
+
 $dosSemEventos = $dossieJson | ConvertFrom-Json
 $dosSemEventos.events[0].daysWithRollup = 0
 $dosSemEventos.events[0].reboots = $null
@@ -138,6 +150,12 @@ $linhas = @($txt -split "`r?`n")
 Assert-True ($linhas[0] -like 'O disco D: perde*') 'a primeira linha é o resumo'
 Assert-True ($txt -match 'ARMAZENAMENTO: deteriorando \(risco moderado, confiança alta\)') 'uma linha por área com estado, risco e confiança'
 Assert-True ($txt -match 'Sem setores realocados') 'as lacunas aparecem no texto'
+
+# A série sem tendência é declarada pelo dossiê, não pelo modelo: GPU 'estável'
+# não pode chegar sem dizer que a temperatura sob carga é desconhecida.
+$txtD = Get-WMParecerText -Parecer (Get-Parecer) -Dossier $dos
+Assert-True ($txtD -match 'série gpu0\.tempC\.b75 sem tendência: n30 = 7 < 10') 'com o dossiê, as lacunas DELE vão no texto, venha o que vier do modelo'
+Assert-True ($txtD.IndexOf('Sem lastro no dossiê') -gt $txtD.IndexOf('ARMAZENAMENTO')) 'depois das áreas'
 
 # ---------------------------------------------------------------------------
 Start-TestGroup 'Telegram: mensagem de parecer'
@@ -167,7 +185,7 @@ Start-TestGroup 'Quando o parecer roda'
 $raizP = Join-Path ([System.IO.Path]::GetTempPath()) ('wm-parecer-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path (Join-Path $raizP 'data\parecer') -Force | Out-Null
 $cfgP = Get-WMConfig
-function Set-Parecer { param([string]$Dia, [string]$Status) (@{ day = $Dia; status = $Status } | ConvertTo-Json) | Set-Content -LiteralPath (Join-Path $raizP "data\parecer\$Dia.json") -Encoding UTF8 }
+function Set-Parecer { param([string]$Dia, [string]$Status, [string]$Motivo) (@{ day = $Dia; status = $Status; reason = $Motivo } | ConvertTo-Json) | Set-Content -LiteralPath (Join-Path $raizP "data\parecer\$Dia.json") -Encoding UTF8 }
 function Clear-Pareceres { Get-ChildItem -LiteralPath (Join-Path $raizP 'data\parecer') -File | Remove-Item -Force }
 
 Set-Parecer '2026-12-13' 'aceito'
@@ -187,6 +205,19 @@ Clear-Pareceres; Set-Parecer '2026-12-13' 'falhou'
 Assert-True ((Test-WMParecerDue -Root $raizP -Day '2026-12-13' -Config $cfgP).due -eq $true) 'domingo cujo parecer falhou tenta de novo'
 Clear-Pareceres
 Assert-True ((Test-WMParecerDue -Root $raizP -Day '2026-12-16' -Config $cfgP).due -eq $true) 'sem parecer nenhum: roda'
+
+# Domingo cuja chamada falhou (rede, 529, truncamento) não é parecer: a semana
+# não pode ficar sem ele até o domingo seguinte.
+Clear-Pareceres; Set-Parecer '2026-12-13' 'falhou' 'chamada falhou: (529) Overloaded'
+Assert-True ((Test-WMParecerDue -Root $raizP -Day '2026-12-14' -Config $cfgP).due -eq $true) 'domingo com chamada que falhou: a segunda tenta de novo'
+Clear-Pareceres; Set-Parecer '2026-12-13' 'falhou' 'resposta truncada em max_tokens; aumente maxTokens'
+Assert-True ((Test-WMParecerDue -Root $raizP -Day '2026-12-14' -Config $cfgP).due -eq $true) 'domingo truncado: a segunda tenta de novo'
+# Falha de configuração repetiria todo dia a mesma mensagem: essa vale pela semana.
+Clear-Pareceres; Set-Parecer '2026-12-13' 'falhou' 'sem chave: preencha claude.apiKey em config\secrets.json ou defina ANTHROPIC_API_KEY'
+Assert-True ((Test-WMParecerDue -Root $raizP -Day '2026-12-14' -Config $cfgP).due -eq $false) 'domingo sem chave: não insiste todo dia'
+Clear-Pareceres; Set-Parecer '2026-12-13' 'rejeitado' '1 violação(ões): número'
+Assert-True ((Test-WMParecerDue -Root $raizP -Day '2026-12-14' -Config $cfgP).due -eq $false) 'domingo rejeitado pela conferência: o modelo já foi ouvido, não repete'
+Clear-Pareceres
 
 # ---------------------------------------------------------------------------
 Start-TestGroup 'Driver do parecer'
@@ -238,6 +269,7 @@ Assert-True (Test-Path -LiteralPath (Join-Path $raizP "data\parecer\$dDia.txt"))
 Assert-True (Test-Path -LiteralPath (Join-Path $raizP 'data\parecer\ultimo.json')) 'e o ultimo.json que a cadeia confere'
 Assert-True ([string]$enviado.texto -like "WinMonitor - $($env:COMPUTERNAME) - parecer semanal $dDia*") "Telegram recebe a mensagem de parecer (veio '$([string]$enviado.texto | Select-Object -First 1)')"
 Assert-True ([string]$enviado.texto -match 'ARMAZENAMENTO: deteriorando') 'com o texto do parecer'
+Assert-True ([string]$enviado.texto -match 'gpu0\.tempC\.b75 sem tendência') 'e com as lacunas do dossiê'
 Assert-True (-not ([string]$enviado.texto -match 'Veredito:')) 'e sem as linhas de veredito do relatório diário'
 
 $o = Invoke-Driver $provRuim

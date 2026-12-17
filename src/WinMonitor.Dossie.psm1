@@ -323,7 +323,14 @@ function New-WMDossier {
         $piso = 1.0
         if ($pisos -and $null -ne $pisos.($a.floor)) { $piso = [double]$pisos.($a.floor) }
         $t = Get-WMSeriesTrend -Points $a.pts.ToArray() -Day $Day -MinDays $minDias -FloorPerMonth $piso -Baseline $a.base
-        $s = [ordered]@{ area = $a.area; unit = $a.unit }
+        <#
+            worse: o sentido em que a série piora. Espaço livre e clock pioram
+            descendo; temperatura, uso, pool, ventoinha, potência e contagens,
+            subindo. A conferência do parecer só aceita "deteriorando" com uma
+            série significativa andando NESTE sentido.
+        #>
+        $pior = if ($a.unit -eq 'GB' -or $a.unit -eq 'MHz') { 'down' } else { 'up' }
+        $s = [ordered]@{ area = $a.area; unit = $a.unit; worse = $pior }
         foreach ($k in $t.Keys) { $s[$k] = $t[$k] }
         if ($key -like 'vol.*' -and $s.trend -eq 'descendo') {
             $atual = if ($null -ne $s.today) { $s.today } else { $s.med7 }

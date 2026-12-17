@@ -184,7 +184,7 @@ try {
     Write-Arquivo (Join-Path $dir 'ultimo.json') $jsonReg
     $texto = $null
     if ($registro.status -eq 'aceito') {
-        $texto = Get-WMParecerText -Parecer $registro.parecer
+        $texto = Get-WMParecerText -Parecer $registro.parecer -Dossier $dossie
         Write-Arquivo (Join-Path $dir "$Day.txt") $texto
     } else {
         $texto = "O parecer de tendência da semana não saiu: $($registro.reason)"
