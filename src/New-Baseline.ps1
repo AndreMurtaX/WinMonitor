@@ -33,10 +33,33 @@
     manda a referência andar é você, dizendo por quê, e a anterior vai para o
     arquivo em vez do lixo.
 
+    O MODO DA CADEIA DIÁRIA: -IfMissing
+    -----------------------------------
+    A regra acima ficou sem a outra metade, e o custo foi medido: em 17/12 a
+    janela era elegível havia semanas, 97 dias de ronda, e nenhuma linha-base.
+    Congelar a PRIMEIRA era um passo manual que nenhuma tarefa executava, e as
+    regras relativas caíram em "sem linha-base" todos os dias, em silêncio.
+
+    -IfMissing é o que a cadeia diária chama. Ele congela só quando NÃO há
+    linha-base, e só se a elegibilidade passar. Havendo uma, não toca nela:
+    refazer continua sendo o gesto manual descrito acima. E não aceita -Force,
+    porque uma tarefa agendada forçando referência sobre dado insuficiente é
+    exatamente a fraqueza que este script existe para recusar.
+
+    Nesse modo, "ainda não dá" é o estado normal dos primeiros 14 dias, e não
+    vira Write-Warning, que reprovaria a cadeia todo dia por motivo nenhum.
+    Em troca, o script termina SEMPRE com uma linha de desfecho, que a cadeia
+    confere:
+
+        LINHA-BASE: existente  (...)
+        LINHA-BASE: congelada  (...)
+        LINHA-BASE: aguardando - <o que falta>
+
     Uso:
       .\src\New-Baseline.ps1 -CheckOnly
       .\src\New-Baseline.ps1 -Reason "primeira linha-base"
       .\src\New-Baseline.ps1 -Reason "limpeza do gabinete e troca de pasta"
+      .\src\New-Baseline.ps1 -IfMissing -Reason "..."      (o que a cadeia diária roda)
 #>
 [CmdletBinding()]
 param(
@@ -46,10 +69,16 @@ param(
     [int]$MinHighLoadRuns = 20,
     [int]$MinSamplesPerDay = 60,
     [switch]$Force,
-    [switch]$CheckOnly
+    [switch]$CheckOnly,
+    [switch]$IfMissing
 )
 
 $ErrorActionPreference = 'Stop'
+
+if ($IfMissing -and $Force) {
+    Write-Warning '-IfMissing não aceita -Force: a congelada automática nunca força referência sobre dado insuficiente. Para forçar, rode à mão, sem -IfMissing, e assuma a fraqueza.'
+    return
+}
 
 Import-Module (Join-Path $PSScriptRoot 'WinMonitor.psm1')        -Force
 Import-Module (Join-Path $PSScriptRoot 'WinMonitor.Rollup.psm1') -Force
@@ -62,10 +91,43 @@ $baseDir = Confirm-WMDirectory (Get-WMPath $cfg.paths.baseline)
 $DAY_RE = '^\d{4}-\d{2}-\d{2}$'
 $today  = Get-WMDayId
 
+<#
+    Recusa por falta de dado. Fora da cadeia é aviso, como sempre foi: quem
+    rodou à mão pediu uma linha-base e precisa saber por que não veio. Dentro
+    dela (-IfMissing) é o desfecho 'aguardando', declarado numa linha só.
+#>
+function Write-Recusa {
+    param([string]$Aviso, [string]$Curto)
+    if ($IfMissing) { "LINHA-BASE: aguardando - $Curto" } else { Write-Warning $Aviso }
+}
+
+# --------------------------------------------- -IfMissing: já existe? -------
+
+<#
+    Antes de tudo, e antes de olhar dado nenhum: havendo linha-base, o modo da
+    cadeia termina aqui. Conferir depois da elegibilidade faria a cadeia
+    recalcular a janela inteira todo dia para não usar o resultado.
+#>
+$alvoExistente = Join-Path $baseDir 'baseline.json'
+if ($IfMissing -and (Test-Path -LiteralPath $alvoExistente)) {
+    $janela = ''
+    try {
+        $bx = Get-Content -LiteralPath $alvoExistente -Raw -Encoding UTF8 | ConvertFrom-Json
+        $janela = " ({0} a {1}, congelada em {2})" -f $bx.window.from, $bx.window.to, $bx.createdAt
+    } catch {
+        # Ilegível não é ausente: refazer em cima apagaria a evidência do defeito.
+        # Quem decide o que fazer com ela é uma pessoa, à mão.
+        Write-Warning "baseline.json existe e está ilegível - a cadeia NÃO a substitui. Confira o arquivo e, se for o caso, refaça à mão com -Reason."
+        return
+    }
+    "LINHA-BASE: existente$janela - refazer é manual, com -Reason"
+    return
+}
+
 # ------------------------------------------------------------- a janela -----
 
 if (-not (Test-Path -LiteralPath $rawDir)) {
-    Write-Warning "não há dado bruto em $rawDir — a ronda já rodou alguma vez?"
+    Write-Recusa "não há dado bruto em $rawDir — a ronda já rodou alguma vez?" 'não há dado bruto de ronda'
     return
 }
 
@@ -78,7 +140,7 @@ $rawFiles = @(
 )
 
 if ($rawFiles.Count -eq 0) {
-    Write-Warning 'não há nenhum dia completo de ronda ainda.'
+    Write-Recusa 'não há nenhum dia completo de ronda ainda.' 'nenhum dia completo de ronda ainda'
     return
 }
 
@@ -182,6 +244,10 @@ if ($CheckOnly) {
 }
 
 if (-not ($okDays -and $okRuns) -and -not $Force) {
+    if ($IfMissing) {
+        "LINHA-BASE: aguardando - {0}/{1} dias válidos, {2}/{3} janelas de carga alta" -f $diasValidos.Count, $MinDays, $runs, $MinHighLoadRuns
+        return
+    }
     Write-Warning @'
 Dado insuficiente para uma linha-base honesta.
 
@@ -208,7 +274,7 @@ $perfil = New-WMDayRollup -Path @($window | ForEach-Object { $_.FullName }) `
                           -Bands $cfg.loadBands
 
 if ($null -eq $perfil) {
-    Write-Warning 'a janela não produziu nenhuma amostra utilizável'
+    Write-Recusa 'a janela não produziu nenhuma amostra utilizável' 'a janela não produziu nenhuma amostra utilizável'
     return
 }
 
@@ -260,6 +326,10 @@ if ($perfil.gpu -and $perfil.gpu.Count -gt 0) {
 }
 
 if (-not $temFaixaAlta) {
+    if ($IfMissing) {
+        "LINHA-BASE: aguardando - recusada: $motivoFalta"
+        return
+    }
     Write-Warning @"
 Linha-base recusada: $motivoFalta.
 
@@ -327,6 +397,8 @@ Write-WMLog -Source 'baseline' -Message "linha-base congelada ($($windowIds[0]).
 "  carga   : {0} janela(s) de carga alta na evidência" -f $runs
 "  motivo  : $Reason"
 "  arquivo : $target"
+""
+"LINHA-BASE: congelada ({0} a {1})" -f $baseline.window.from, $baseline.window.to
 if ($gpusSemRef.Count -gt 0) {
     Write-Warning ("GPU(s) [{0}] nunca passaram de 75% de carga nesta janela e ficaram SEM referência térmica. Comparações futuras não terão contra o que medi-las. Registrado em evidence.gpusWithoutReference." -f ($gpusSemRef -join ', '))
 }

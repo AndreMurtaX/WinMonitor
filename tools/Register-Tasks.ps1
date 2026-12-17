@@ -63,7 +63,7 @@ $diarias = @(
     @{ nome = 'Exam';   script = 'src\Invoke-Exam.ps1';   hora = '23:50'; limite = 20
        porque = 'le o log de eventos e os contadores de disco; grava o arquivo do DIA CORRENTE' }
     @{ nome = 'Daily';  script = 'src\Invoke-Diario.ps1'; hora = '00:20'; limite = 30
-       porque = 'agrega, avalia as regras e entrega o relatorio do dia ANTERIOR' }
+       porque = 'agrega, congela a linha-base se ainda nao houver uma, avalia as regras e entrega o relatorio do dia ANTERIOR' }
 )
 
 if ($Unregister) {

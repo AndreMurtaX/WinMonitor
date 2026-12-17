@@ -1,6 +1,7 @@
 ﻿#requires -Version 5.1
 <#
-    A CADEIA DIARIA: agrega, avalia e entrega.
+    A CADEIA DIARIA: agrega, congela a linha-base (so a primeira), avalia e
+    entrega.
 
     POR QUE ELE EXISTE
     ------------------
@@ -15,9 +16,18 @@
 
     A ORDEM, E POR QUE ELA IMPORTA
     ------------------------------
-    Agregar -> avaliar -> entregar. Cada etapa le o que a anterior gravou, e
-    pular uma faz a seguinte trabalhar sobre dado velho SEM ERRO NENHUM - que e
-    a forma de falha que este projeto inteiro existe para nao ter.
+    Agregar -> linha-base -> avaliar -> entregar. Cada etapa le o que a
+    anterior gravou, e pular uma faz a seguinte trabalhar sobre dado velho SEM
+    ERRO NENHUM - que e a forma de falha que este projeto inteiro existe para
+    nao ter.
+
+    A LINHA-BASE ENTROU AQUI em 17/12, depois de medido que ela estava elegivel
+    havia semanas e ninguem a congelava: congelar era passo manual, e as regras
+    relativas cairam em "sem linha-base" por 97 dias. A etapa so congela a
+    PRIMEIRA (New-Baseline -IfMissing) e nunca refaz uma existente - refazer
+    continua manual e com motivo. Vem depois de agregar, porque a elegibilidade
+    le os agregados, e antes de avaliar, para que o dia em que ela nasce ja
+    seja avaliado contra ela.
 
     O EXAME NAO ESTA AQUI, e a ausencia e deliberada. Ele grava o arquivo do dia
     CORRENTE; esta cadeia fecha o dia ANTERIOR. Rodar os dois juntos depois da
@@ -68,10 +78,23 @@ $raiz = if ($RaizScripts) { $RaizScripts } else { $PSScriptRoot }
     E o defeito assinatura deste projeto - etapa que nao roda contando como
     verde - cometido dentro da peca escrita para acabar com ele.
 #>
+<#
+    A LINHA-BASE NAO PRODUZ ARQUIVO TODO DIA, e mesmo assim nao fica sem
+    conferencia. Nos primeiros 14 dias o desfecho certo e 'aguardando', sem
+    arquivo; depois, 'existente', sem arquivo novo. Exigir artefato reprovaria
+    a cadeia todo dia; dispensar a conferencia reabriria o defeito que ela
+    existe para fechar - etapa que nao faz nada contando como verde.
+
+    Por isso ela declara o desfecho numa linha 'LINHA-BASE: ...', e o que se
+    confere e a DECLARACAO: sem ela, a etapa nao disse o que fez; e quem
+    declara 'congelada' ou 'existente' precisa ter o baseline.json para provar.
+#>
 $etapas = @(
-    @{ nome = 'agregar';  script = 'Invoke-Rollup.ps1'; produz = 'rollup'   }
-    @{ nome = 'avaliar';  script = 'Invoke-Rules.ps1';  produz = 'findings' }
-    @{ nome = 'entregar'; script = 'Invoke-Report.ps1'; produz = 'report'   }
+    @{ nome = 'agregar';    script = 'Invoke-Rollup.ps1'; produz = 'rollup'   }
+    @{ nome = 'linha-base'; script = 'New-Baseline.ps1';  declara = 'baseline'
+       args = @{ IfMissing = $true; Reason = 'primeira linha-base, congelada pela cadeia diaria ao atingir a elegibilidade' } }
+    @{ nome = 'avaliar';    script = 'Invoke-Rules.ps1';  produz = 'findings' }
+    @{ nome = 'entregar';   script = 'Invoke-Report.ps1'; produz = 'report'   }
 )
 
 <#
@@ -82,6 +105,7 @@ $raizProjeto = Split-Path -Parent $raiz
 $dirDados = Join-Path $raizProjeto 'data'
 
 $falhas = New-Object System.Collections.ArrayList
+$desfechos = New-Object System.Collections.ArrayList
 
 foreach ($e in $etapas) {
     $alvo = Join-Path $raiz $e.script
@@ -89,8 +113,9 @@ foreach ($e in $etapas) {
         [void]$falhas.Add("$($e.nome): $($e.script) nao existe")
         continue
     }
+    $argsEtapa = $(if ($e.args) { $e.args } else { @{} })
     try {
-        $saida = & $alvo 2>&1 | Out-String
+        $saida = & $alvo @argsEtapa 2>&1 | Out-String
         if (-not $Quiet) { "########  $($e.nome)  ########"; $saida.TrimEnd() }
         <#
             $LASTEXITCODE nao serve aqui: estes scripts sao invocados no MESMO
@@ -111,10 +136,24 @@ foreach ($e in $etapas) {
         arquivo no diretorio da etapa, ela nao fez o trabalho dela, e dizer o
         contrario seria o Agendador registrando sucesso sobre um dia vazio.
     #>
-    $dirEtapa = Join-Path $dirDados $e.produz
-    $qtd = @(Get-ChildItem -LiteralPath $dirEtapa -File -ErrorAction SilentlyContinue).Count
-    if ($qtd -eq 0) {
-        [void]$falhas.Add("$($e.nome): nao produziu nada em data\$($e.produz) - a etapa nao fez o trabalho dela")
+    if ($e.declara) {
+        $linhaDesfecho = @($saida -split "`n" | Where-Object { $_ -cmatch '^\s*LINHA-BASE: (existente|congelada|aguardando)\b' })
+        if ($linhaDesfecho.Count -eq 0) {
+            [void]$falhas.Add("$($e.nome): nao declarou o desfecho (existente, congelada ou aguardando) - terminar calada nao prova que fez o trabalho")
+        } else {
+            $decl = $linhaDesfecho[-1].Trim()
+            [void]$desfechos.Add($decl)
+            $arqDecl = Join-Path (Join-Path $dirDados $e.declara) 'baseline.json'
+            if ($decl -cmatch '^LINHA-BASE: (existente|congelada)\b' -and -not (Test-Path -LiteralPath $arqDecl)) {
+                [void]$falhas.Add("$($e.nome): declarou '$decl' mas nao ha data\$($e.declara)\baseline.json - a declaracao nao tem lastro")
+            }
+        }
+    } else {
+        $dirEtapa = Join-Path $dirDados $e.produz
+        $qtd = @(Get-ChildItem -LiteralPath $dirEtapa -File -ErrorAction SilentlyContinue).Count
+        if ($qtd -eq 0) {
+            [void]$falhas.Add("$($e.nome): nao produziu nada em data\$($e.produz) - a etapa nao fez o trabalho dela")
+        }
     }
 
     <#
@@ -144,6 +183,9 @@ foreach ($e in $etapas) {
 }
 
 ""
+# O desfecho da linha-base sai mesmo com -Quiet: e o unico lugar em que o dono
+# da maquina ve, sem abrir arquivo, se a referencia ja existe ou o que falta.
+foreach ($d in $desfechos) { $d }
 if ($falhas.Count -eq 0) {
     'CADEIA DIARIA COMPLETA: agregado, avaliado e entregue.'
     exit 0

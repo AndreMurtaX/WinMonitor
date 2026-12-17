@@ -407,6 +407,30 @@ try {
     Assert-Equal 81 $t.rows[0].today 'mas o valor de hoje continua visível'
 
     <#
+        A JANELA DA LINHA-BASE v2 É UM OBJETO, e o texto a imprimia cru.
+
+        Medido em 17/12, no primeiro relatório depois da primeira linha-base
+        real desta máquina:  "linha-base de @{from=2026-12-02; to=2026-12-16;
+        days=14; dayList=System.Object[]}". O defeito existia desde a v2 e
+        ninguém o viu porque, em 97 dias, nunca houve linha-base para mostrar -
+        e o fixture acima ainda usa a janela v1, que é texto.
+    #>
+    $BASE2 = New-Data '{"v":2,"window":{"from":"2026-12-02","to":"2026-12-16","days":14,"dayList":["2026-12-02","2026-12-16"]},"profile":{"gpu":{"0":{"tempCByLoad":{"b75":{"p95":73}}}}}}'
+    $relJan = [pscustomobject]@{
+        host = 'T'; window = '2026-12-16'; verdict = 'normal'; coverageComplete = $true
+        health = [pscustomobject]@{ ok = $true; reason = $null }
+        decision = [pscustomobject]@{ reason = 'pulso'; detail = 'x' }
+        findings = @(); notVerified = @(); madeAt = 'agora'
+        trend = (New-WMTrend -Rollup $ROLL -Baseline $BASE2 -Metrics @('gpu.*.tempCByLoad.b75.p95'))
+    }
+    $txtJan = Format-WMReportText -Report $relJan
+    Assert-True ($txtJan -match 'linha-base de 2026-12-02 a 2026-12-16 \(14 dias\)') 'a janela v2 sai legível: de, até e quantos dias'
+    Assert-True (-not ($txtJan -match '@\{|System\.Object')) 'e nenhum objeto cru vaza para o texto'
+
+    $relJan.trend = New-WMTrend -Rollup $ROLL -Baseline $BASE -Metrics @('gpu.*.tempCByLoad.b75.p95')
+    Assert-True ((Format-WMReportText -Report $relJan) -match 'linha-base de 2026-07-01\.\.2026-07-14') 'e a janela v1, que é texto, continua saindo como era'
+
+    <#
         Métrica prevista que não veio: a linha PRECISA existir dizendo 'semDado'.
         Sumir com ela transformaria ausência em silêncio — e uma tabela sem a
         linha lê-se como "nada a relatar sobre isso".

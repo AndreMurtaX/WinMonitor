@@ -507,7 +507,20 @@ function Format-WMReportText {
             & $add ("    {0,-40} hoje: {1}" -f $r.metric, (Format-WMNumber $r.today))
         }
     } else {
-        & $add ("  linha-base de {0}" -f $Report.trend.baselineWindow)
+        <#
+            A janela da linha-base v2 é um OBJETO (from, to, days, dayList), e
+            formatá-la com -f imprimia "@{from=...; dayList=System.Object[]}".
+            Ninguém viu em 97 dias porque nunca houve linha-base para mostrar;
+            apareceu no primeiro relatório depois da primeira, em 17/12. A v1
+            gravava texto, e texto continua saindo como está.
+        #>
+        $jan = $Report.trend.baselineWindow
+        $janTexto = if ($jan -is [string]) { $jan }
+                    elseif ($null -ne $jan -and $jan.from -and $jan.to) {
+                        if ($null -ne $jan.days) { "{0} a {1} ({2} dias)" -f $jan.from, $jan.to, $jan.days }
+                        else { "{0} a {1}" -f $jan.from, $jan.to }
+                    } else { '(janela não registrada)' }
+        & $add ("  linha-base de {0}" -f $janTexto)
         foreach ($r in @($Report.trend.rows)) {
             if ($r.state -eq 'comparado') {
                 $seta = if ($r.delta -gt 0) { '+' } else { '' }

@@ -120,7 +120,7 @@ Isso cria três tarefas:
 | --- | --- | --- |
 | `\WinMonitor\Patrol` | a cada minuto | coleta a amostra barata |
 | `\WinMonitor\Exam` | todo dia às 23:50 | log de eventos, saúde de disco, SMART fino |
-| `\WinMonitor\Daily` | todo dia às 00:20 | agrega, avalia as regras, entrega o relatório |
+| `\WinMonitor\Daily` | todo dia às 00:20 | agrega, congela a linha-base na primeira vez que ela fica elegível, avalia as regras, entrega o relatório |
 
 **Os horários não são intercambiáveis.** O exame grava o arquivo do dia
 *corrente*; a cadeia diária fecha o dia *anterior*. Rodar os dois juntos depois
@@ -146,8 +146,22 @@ Para desfazer tudo:
 .\src\Invoke-Diario.ps1
 ```
 
-Agrega, avalia e entrega — na ordem, conferindo que cada etapa **produziu** o
-arquivo dela. Etapa que não produz não conta como sucesso, mesmo sem erro.
+Agrega, congela a linha-base se ainda não houver uma, avalia e entrega — na
+ordem, conferindo que cada etapa **produziu** o arquivo dela. Etapa que não
+produz não conta como sucesso, mesmo sem erro.
+
+A linha-base é a exceção, porque na maior parte dos dias o certo é ela não
+gravar nada. Em vez de arquivo, ela declara o desfecho numa linha que a cadeia
+confere e repete no fim da saída:
+
+```
+LINHA-BASE: aguardando - 9/14 dias válidos, 12/20 janelas de carga alta
+LINHA-BASE: congelada (2026-12-03 a 2026-12-16)
+LINHA-BASE: existente (2026-12-03 a 2026-12-16, congelada em ...) - refazer é manual, com -Reason
+```
+
+Etapa que termina sem declarar, ou que declara `congelada` sem ter gravado o
+arquivo, reprova a cadeia.
 
 **No primeiro dia isto REPROVA, e está certo.** O agregador só fecha dias
 completos e ignora o dia corrente, que ainda está sendo escrito. Antes da
@@ -223,7 +237,14 @@ os outros canais entregam normalmente. Se você não quiser o canal, remova
 | --- | --- |
 | dia 1 | coleta viva, nenhum achado, cobertura incompleta — e diz *por que* está incompleta |
 | dias 2 a 13 | o mesmo, mais as regras absolutas já valendo (WHEA, disco fora de `Healthy`) |
-| dia 14+ | linha-base congelada, e as regras relativas passam a responder "isto está pior do que era?" |
+| dia 14+ | a cadeia diária congela a linha-base sozinha na primeira noite em que ela fica elegível, e as regras relativas passam a responder "isto está pior do que era?" |
+
+A congelada automática é **só a primeira**. Ela exige 14 dias e 20 janelas de
+carga alta, nunca usa `-Force`, e depois disso a cadeia não toca mais na
+linha-base. Isso é de propósito: uma referência que andasse sozinha absorveria
+em silêncio a mesma degradação que ela existe para mostrar. Refazer (depois de
+limpar o gabinete, trocar pasta térmica ou mudar a máquina de lugar) continua
+manual e com motivo — veja abaixo.
 
 As regras **absolutas** valem desde o primeiro dia: erro de hardware registrado
 pelo Windows e disco que deixou de ser `Healthy` não precisam de histórico. As
@@ -270,11 +291,15 @@ escrito:
 .\src\Invoke-Rollup.ps1
 ```
 
-Ver se já há dado suficiente para congelar a linha-base, e congelá-la:
+Ver se já há dado suficiente para congelar a linha-base, e congelá-la. A
+primeira a cadeia diária congela sozinha; à mão serve para conferir, ou para
+**refazer** depois de uma mudança física — a anterior vai para
+`data\baseline\archive`, nunca para o lixo:
 
 ```powershell
 .\src\New-Baseline.ps1 -CheckOnly
-.\src\New-Baseline.ps1 -Reason "primeira linha-base"
+.\src\New-Baseline.ps1 -Reason "limpeza do gabinete e troca de pasta"
+.\src\New-Baseline.ps1 -IfMissing -Reason "..."   # o que a cadeia roda: só congela se não houver
 ```
 
 Avaliar as regras contra o agregado do dia, e depois pedir o parecer:

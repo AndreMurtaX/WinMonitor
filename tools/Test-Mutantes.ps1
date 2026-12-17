@@ -50,6 +50,16 @@ $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.e
     B ainda satisfaz — medido, aconteceu na primeira versão de uma destas.
     Uma obrigação, uma âncora.
 #>
+
+<#
+    As linhas da lista de etapas da cadeia diária, para BL-DI6 trocar a ordem
+    entre linha-base e avaliar. Ficam aqui, literais, porque a mutação precisa
+    casar o texto exato do arquivo - e $true dentro delas não pode ser expandido.
+#>
+$diLB1  = '    @{ nome = ''linha-base''; script = ''New-Baseline.ps1'';  declara = ''baseline'''
+$diLB2  = '       args = @{ IfMissing = $true; Reason = ''primeira linha-base, congelada pela cadeia diaria ao atingir a elegibilidade'' } }'
+$diAval = '    @{ nome = ''avaliar'';    script = ''Invoke-Rules.ps1'';  produz = ''findings'' }'
+
 $mutantes = @(
     @{ id='BL-1a'; nome='achado incompleto é categoria própria';  arq='src\WinMonitor.Laudo.psm1'
        de='ok         = ($inventados.Count -eq 0 -and $omitidos.Count -eq 0 -and $incompletos.Count -eq 0)'
@@ -495,6 +505,49 @@ $mutantes = @(
     @{ id='BL-DI2'; nome='so o PREFIXO de aviso conta';           arq='src\Invoke-Diario.ps1'
        de='if ($linha -cmatch ''^\s*(AVISO|WARNING):'') {'
        para='if ($linha -match ''AVISO|WARNING'') {'; suite='Test-Drivers.ps1' }
+
+    <#
+        A LINHA-BASE NA CADEIA DIARIA (17/12). Ela estava elegivel havia semanas
+        e ninguem a congelava; as regras relativas cairam em "sem linha-base"
+        por 97 dias. As quatro travas abaixo defendem o conserto de cada jeito
+        de errar que ele tem:
+
+        BL-DI3: -IfMissing deixa de conferir se ja existe, e a cadeia passa a
+        REFAZER a linha-base todo dia - a janela movel que absorve em silencio
+        a degradacao que o projeto existe para ver.
+        BL-DI4: a etapa termina calada e conta como verde.
+        BL-DI5: a etapa declara 'congelada' sem ter gravado nada, e conta.
+        BL-DI6: a linha-base vem DEPOIS de avaliar, e o dia em que ela nasce e
+        avaliado sem ela.
+        BL-NB1: -IfMissing passa a aceitar -Force, e uma tarefa agendada pode
+        forcar referencia sobre dado insuficiente.
+    #>
+    @{ id='BL-DI3'; nome='a cadeia nunca refaz a linha-base';     arq='src\New-Baseline.ps1'
+       de='if ($IfMissing -and (Test-Path -LiteralPath $alvoExistente)) {'
+       para='if ($false) {'; suite='Test-Drivers.ps1' }
+
+    @{ id='BL-DI4'; nome='linha-base calada nao e sucesso';       arq='src\Invoke-Diario.ps1'
+       de='if ($linhaDesfecho.Count -eq 0) {'; para='if ($false) {'; suite='Test-Drivers.ps1' }
+
+    @{ id='BL-DI5'; nome='congelada exige o arquivo';             arq='src\Invoke-Diario.ps1'
+       de='-and -not (Test-Path -LiteralPath $arqDecl)) {'; para='-and $false) {'; suite='Test-Drivers.ps1' }
+
+    @{ id='BL-DI6'; nome='linha-base antes de avaliar';           arq='src\Invoke-Diario.ps1'
+       de=($diLB1 + "`r`n" + $diLB2 + "`r`n" + $diAval)
+       para=($diAval + "`r`n" + $diLB1 + "`r`n" + $diLB2); suite='Test-Drivers.ps1' }
+
+    @{ id='BL-NB1'; nome='-IfMissing nunca forca';                arq='src\New-Baseline.ps1'
+       de='if ($IfMissing -and $Force) {'; para='if ($false) {'; suite='Test-Drivers.ps1' }
+
+    <#
+        BL-RW1: a janela da linha-base v2 e um objeto, e o relatorio a
+        imprimia cru ("@{from=...; dayList=System.Object[]}"). Invisivel por 97
+        dias porque nunca houve linha-base; apareceu no primeiro relatorio
+        depois da primeira. A mutacao volta a formatar o objeto direto.
+    #>
+    @{ id='BL-RW1'; nome='a janela da linha-base sai legivel';    arq='src\WinMonitor.Report.psm1'
+       de='& $add ("  linha-base de {0}" -f $janTexto)'
+       para='& $add ("  linha-base de {0}" -f $jan)'; suite='Test-Report.ps1' }
 
     <#
         OS HORARIOS DAS TAREFAS CARREGAM UMA DECISAO INVISIVEL.

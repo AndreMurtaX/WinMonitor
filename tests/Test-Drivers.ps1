@@ -618,6 +618,81 @@ try {
     Assert-Equal 0 $rc.codigo 'e por isso a cadeia passa: só o prefixo conta, não a palavra solta'
 
     # =====================================================================
+    Start-TestGroup 'A cadeia diária congela a linha-base UMA vez, e nunca a refaz  [MUTAÇÃO]'
+
+    <#
+        A LINHA-BASE FICOU PRONTA E NINGUÉM A CONGELOU.
+
+        Medido em 17/12: 97 dias de ronda, a janela elegível havia semanas
+        (14/14 dias, 71/20 janelas de carga alta), e nenhuma linha-base. As três
+        regras relativas - o motivo de o projeto existir - caíram em "sem
+        linha-base" todos os dias, em silêncio, porque congelar era um passo
+        manual que nenhuma tarefa executava. É o mesmo defeito que criou a
+        cadeia diária: um gravador excelente com ninguém lendo a fita.
+
+        O conserto NÃO é uma janela móvel. Refazer continua manual e com motivo
+        (ver o cabeçalho de New-Baseline.ps1): depois de limpar o gabinete, a
+        queda de temperatura é informação, não ruído a absorver. A cadeia só
+        congela a PRIMEIRA, quando a elegibilidade chega - e nunca toca uma
+        existente.
+
+        As quatro metades, cada uma pegando um jeito diferente de errar:
+          - antes da elegibilidade, a cadeia continua verde e diz que aguarda;
+          - elegível, congela ANTES de avaliar, e os achados do dia já a usam;
+          - na execução seguinte, não refaz nem arquiva nada;
+          - etapa que não declara o desfecho, ou declara o que não fez, reprova.
+    #>
+
+    # 1. Antes da elegibilidade: aguarda, e isso não é falha.
+    Assert-True ($rc.texto -match 'LINHA-BASE: aguardando') 'com 3 dias de ronda a cadeia declara que a linha-base aguarda dado'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $pCheio 'data\baseline\baseline.json'))) 'e não congela nada sobre 3 dias'
+    $ultAchCheio = @(Get-ChildItem -LiteralPath (Join-Path $pCheio 'data\findings') -File | Sort-Object Name)[-1]
+    $achCheio = Read-Json $ultAchCheio.FullName
+    Assert-GreaterThan @($achCheio.coverage.noBaseline.PSObject.Properties).Count 0 'sem linha-base, as regras relativas caem em noBaseline - o campo que a metade 2 confere existe e responde'
+
+    # 2. Elegível: congela dentro da cadeia, antes de avaliar.
+    $pBase = New-TempProject
+    foreach ($d in $d14) { Add-FixtureDay $pBase $d -Samples 200 -Bursts 2 -BurstLen 10 -Seed 66 }
+    $rb1 = Invoke-Diario $pBase
+    Assert-Equal 0 $rb1.codigo 'com 14 dias elegíveis a cadeia roda inteira e sai com zero'
+    Assert-True ($rb1.texto -match 'LINHA-BASE: congelada') 'e declara que congelou'
+    $bb1 = Read-Json (Join-Path $pBase 'data\baseline\baseline.json')
+    Assert-NotNull $bb1 'a linha-base foi gravada pela própria cadeia'
+    Assert-True ([string]$bb1.reason -match 'cadeia diaria') 'com motivo que diz QUEM congelou'
+    Assert-Equal $false $bb1.forced 'e sem -Force: a cadeia nunca força sobre dado insuficiente'
+    $achBase = Read-Json (Join-Path $pBase "data\findings\$($d14[-1]).json")
+    Assert-NotNull $achBase 'os achados do último dia foram gravados'
+    Assert-Equal 0 @($achBase.coverage.noBaseline.PSObject.Properties).Count 'e já avaliados CONTRA a linha-base: congelar vem antes de avaliar, nenhuma regra relativa caiu em "sem linha-base"'
+
+    # 3. A execução seguinte não refaz.
+    $rb2 = Invoke-Diario $pBase
+    Assert-Equal 0 $rb2.codigo 'na execução seguinte a cadeia continua verde'
+    Assert-True ($rb2.texto -match 'LINHA-BASE: existente') 'e declara que a linha-base já existe'
+    $bb2 = Read-Json (Join-Path $pBase 'data\baseline\baseline.json')
+    Assert-Equal $bb1.createdAt $bb2.createdAt 'a linha-base NÃO foi refeita: mesma data de criação'
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $pBase 'data\baseline\archive'))) 'e nada foi arquivado: não houve segunda congelada'
+
+    # -IfMissing é o modo da cadeia, e ele nunca força.
+    $sForca = & (Join-Path $pBase 'src\New-Baseline.ps1') -IfMissing -Force -Reason 'nao deveria' 3>&1 2>&1 | Out-String
+    Assert-True (Test-Saida $sForca '-IfMissing não aceita -Force') '-IfMissing com -Force é recusado'
+    Assert-Equal $bb1.createdAt (Read-Json (Join-Path $pBase 'data\baseline\baseline.json')).createdAt 'e a recusa não tocou a linha-base'
+
+    # 4. Etapa que não declara o desfecho, ou declara o que não fez.
+    $pMudo = New-TempProject
+    foreach ($d in @(Get-DayIds -Count 3)) { Add-FixtureDay $pMudo $d -Samples 200 -Bursts 2 -BurstLen 10 -Seed 77 }
+    Set-Content -LiteralPath (Join-Path $pMudo 'src\New-Baseline.ps1') -Value '# etapa muda: roda, termina e nao diz nada' -Encoding UTF8
+    $rm = Invoke-Diario $pMudo
+    Assert-True ($rm.codigo -ne 0) 'linha-base que termina sem declarar o desfecho REPROVA a cadeia'
+    Assert-True ($rm.texto -match 'linha-base: nao declarou') 'e o resumo nomeia a etapa e o motivo'
+
+    $pMente = New-TempProject
+    foreach ($d in @(Get-DayIds -Count 3)) { Add-FixtureDay $pMente $d -Samples 200 -Bursts 2 -BurstLen 10 -Seed 78 }
+    Set-Content -LiteralPath (Join-Path $pMente 'src\New-Baseline.ps1') -Value "'LINHA-BASE: congelada (sem gravar nada)'" -Encoding UTF8
+    $rmt = Invoke-Diario $pMente
+    Assert-True ($rmt.codigo -ne 0) 'declarar "congelada" sem arquivo gravado REPROVA a cadeia'
+    Assert-True ($rmt.texto -match 'linha-base: declarou .* mas nao ha') 'e o resumo diz que a declaração não tem lastro'
+
+    # =====================================================================
     Start-TestGroup 'Registro das três tarefas: o horário não é decoração  [MUTAÇÃO]'
 
     <#
