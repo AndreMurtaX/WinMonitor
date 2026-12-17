@@ -381,6 +381,8 @@ Assert-True (Test-Path -LiteralPath (Join-Path $cfgCopia 'config\config.json')) 
 Assert-True (-not (Test-Path -LiteralPath (Join-Path $cfgCopia 'config\secrets.json'))) 'mas nunca o secrets.json'
 $copiasCruas = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.ps1' -File | Select-String -Pattern ("Copy-Item[^`r`n]*'con" + "fig'") | ForEach-Object { "$($_.Filename):$($_.LineNumber)" })
 Assert-Equal 0 $copiasCruas.Count "nenhum teste copia config com Copy-Item cru (achados: $($copiasCruas -join ', '))"
+$mutSrc = Get-Content -LiteralPath (Join-Path $root 'tools\Test-Mutantes.ps1') -Raw -Encoding UTF8
+Assert-True (@($mutSrc -split "`n" | Where-Object { $_ -match 'Remove-Item' -and $_ -match "'\*secret\*\.json'" -and $_ -notmatch '^\s*#' }).Count -ge 1) 'a bateria de mutação apaga *secret*.json da cópia em que aplica cada mutante'
 $tgPadrao = & (Join-Path $root 'src\notifiers\Notify-Telegram.ps1') -Text 'x' -Report ([pscustomobject]@{ kind = 'parecer'; host = $env:COMPUTERNAME; day = 'd'; window = 'd' }) -Config (Get-WMConfig) -Transporte { param($u, $p) throw 'NAO PODIA ENVIAR' }
 Assert-True ($tgPadrao.ok -ne $true -and [string]$tgPadrao.detail -notmatch 'NAO PODIA') "sem -CaminhoConfig, o Telegram da suíte não acha configuração e não envia (veio: $($tgPadrao.detail))"
 

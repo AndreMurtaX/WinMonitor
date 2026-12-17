@@ -1035,6 +1035,13 @@ foreach ($m in $mutantes) {
         foreach ($d in 'src', 'config', 'tests', 'tools') {
             Copy-Item -LiteralPath (Join-Path $raiz $d) -Destination $tmp -Recurse -Force
         }
+        <#
+            A COPIA NUNCA LEVA SEGREDO. Varios mutantes desligam de proposito as
+            travas que impedem a suite de chamar a API (guarda de host, dossie
+            vazio). Medido em 2026-12-17: com config\secrets.json numa copia, a
+            suite pagou um parecer real e o entregou no Telegram do dono.
+        #>
+        Get-ChildItem -LiteralPath (Join-Path $tmp 'config') -Recurse -File -Filter '*secret*.json' | Remove-Item -Force
 
         $alvo = Join-Path $tmp $m.arq
         $txt  = [System.IO.File]::ReadAllText($alvo)

@@ -238,7 +238,7 @@ $suites = @(
     @{ file = 'Test-Patrol.ps1';      min = 52  }
     @{ file = 'Test-Dossie.ps1';      min = 79  }
     @{ file = 'Test-Provider.ps1';    min = 32  }
-    @{ file = 'Test-Parecer.ps1';     min = 90  }
+    @{ file = 'Test-Parecer.ps1';     min = 91  }
 )
 
 if ($SuiteSpec) {
