@@ -886,6 +886,66 @@ $mutantes = @(
     @{ id='BL-4c'; nome='filtro de exam.missing';                 arq='src\Invoke-Exam.ps1'
        de='foreach ($p in @($cfg.exam.missing | Where-Object { $_ -and $_.key })) {'
        para='foreach ($p in @($cfg.exam.missing)) {'; suite='Test-Exam.ps1' }
+
+    <#
+        PARECER DE TENDENCIA (17/12). O dossie faz as contas para o modelo nunca
+        precisar fazer, e as conferencias recusam o parecer que afirma sem
+        lastro. Cada trava abaixo e um jeito de o parecer voltar a dizer, com
+        cara de diagnostico, algo que ninguem mediu:
+
+        PT-SL1  inclinacao por dia vendida como por mes (30 vezes menor).
+        PT-MD1  serie com exatamente MinDays dias perde a tendencia.
+        PT-TS1  ruido alto vira tendencia significativa (sem a estatistica t).
+        PT-LS1  degrau (troca de disco, faxina) vira rampa de 1400 GB/mes.
+        PT-SD1  area sem dado sai "estavel".
+        PT-LC1  o que nunca foi medido some das lacunas.
+        PT-DT1  "deteriorando" sem serie significativa no dossie.
+        PT-TL1  tolerancia de 5% libera 77,9 inventado perto de um n90 = 80.
+        PT-DU1  domingo perdido some: sem a recuperacao de 7 dias.
+        PT-HG1  dado de outra maquina (fixture) vai para a API.
+        PT-PV1  versao antiga da API.
+        PT-PV2  sem fallback por recusa.
+        PT-CD1  parecer que falha deixa a cadeia diaria vermelha.
+    #>
+    @{ id='PT-SL1'; nome='inclinacao e por mes';                  arq='src\WinMonitor.Dossie.psm1'
+       de='@{ slope = (Get-WMRound ($b * 30) 3); n = $n; t = $t }'
+       para='@{ slope = (Get-WMRound ($b) 3); n = $n; t = $t }'; suite='Test-Dossie.ps1' }
+
+    @{ id='PT-MD1'; nome='MinDays e limite inclusivo';            arq='src\WinMonitor.Dossie.psm1'
+       de='if ($j30.Count -lt $MinDays) {'; para='if ($j30.Count -le $MinDays) {'; suite='Test-Dossie.ps1' }
+
+    @{ id='PT-TS1'; nome='ruido nao e tendencia';                 arq='src\WinMonitor.Dossie.psm1'
+       de=' -and ($null -ne $s.t) -and ([math]::Abs([double]$s.t) -ge 2)'; para=''; suite='Test-Dossie.ps1' }
+
+    @{ id='PT-LS1'; nome='degrau nao e rampa';                    arq='src\WinMonitor.Dossie.psm1'
+       de='$deg = Find-WMLevelShift -Points $j30 -MinJump $FloorPerMonth'; para='$deg = $null'; suite='Test-Dossie.ps1' }
+
+    @{ id='PT-SD1'; nome='area sem dado nao e estavel';           arq='src\WinMonitor.Parecer.psm1'
+       de='if (-not $temDado -and $estado -ne ''sem_dado'') {'; para='if ($false) {'; suite='Test-Parecer.ps1' }
+
+    @{ id='PT-LC1'; nome='nunca medido vai para as lacunas';      arq='src\WinMonitor.Parecer.psm1'
+       de='if (@($lac | Where-Object { $_.Contains($alvo) }).Count -eq 0) {'; para='if ($false) {'; suite='Test-Parecer.ps1' }
+
+    @{ id='PT-DT1'; nome='deteriorando exige lastro';             arq='src\WinMonitor.Parecer.psm1'
+       de='if (-not $sig) {'; para='if ($false) {'; suite='Test-Parecer.ps1' }
+
+    @{ id='PT-TL1'; nome='tolerancia do parecer e 2%';            arq='src\WinMonitor.Parecer.psm1'
+       de='[double]$Tolerance = 0.02'; para='[double]$Tolerance = 0.05'; suite='Test-Parecer.ps1' }
+
+    @{ id='PT-DU1'; nome='domingo perdido e recuperado';          arq='src\WinMonitor.Parecer.psm1'
+       de='if ($recentes.Count -eq 0) { return @{ due = $true'; para='if ($false) { return @{ due = $true'; suite='Test-Parecer.ps1' }
+
+    @{ id='PT-HG1'; nome='so dado desta maquina vai a API';       arq='src\Invoke-Parecer.ps1'
+       de='if ([string]$dossie.host -ne [string]$env:COMPUTERNAME) {'; para='if ($false) {'; suite='Test-Parecer.ps1' }
+
+    @{ id='PT-PV1'; nome='versao atual da API';                   arq='src\providers\Provider-Claude.ps1'
+       de="'anthropic-version' = '2026-10-21'"; para="'anthropic-version' = '2023-06-01'"; suite='Test-Provider.ps1' }
+
+    @{ id='PT-PV2'; nome='fallback por recusa ligado';            arq='src\providers\Provider-Claude.ps1'
+       de="    fallbacks  = 'default'"; para=''; suite='Test-Provider.ps1' }
+
+    @{ id='PT-CD1'; nome='parecer nunca derruba a cadeia';        arq='src\Invoke-Diario.ps1'
+       de="declara = 'parecer'; opcional = `$true }"; para="declara = 'parecer' }"; suite='Test-Drivers.ps1' }
 )
 
 if ($Somente) { $mutantes = @($mutantes | Where-Object { $_.id -like "*$Somente*" }) }

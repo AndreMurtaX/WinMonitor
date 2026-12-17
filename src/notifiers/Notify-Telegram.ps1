@@ -118,45 +118,57 @@ try {
         Quem lê isto está no celular, provavelmente andando. A primeira linha
         precisa responder "preciso levantar agora?" sozinha.
     #>
-    $linhas = New-Object System.Collections.ArrayList
-    [void]$linhas.Add(("WinMonitor - {0} - {1}" -f $Report.host, $Report.window))
-
-    $veredito = [string]$Report.verdict
-    $achados  = @($Report.findings | Where-Object { $_ })
-
-    [void]$linhas.Add(("Veredito: {0}   Achados: {1}" -f $veredito.ToUpperInvariant(), $achados.Count))
-
     <#
-        A COLETA VEM ANTES DO VEREDITO EM IMPORTÂNCIA, e por isso vem logo aqui:
-        um veredito 'normal' sobre coleta parada não é notícia boa, é ausência
-        de notícia. O relatório em texto já põe isso no topo pelo mesmo motivo.
+        PARECER SEMANAL: outra mensagem, não o relatório do dia.
+
+        O texto vem pronto e conferido de Invoke-Parecer.ps1; aqui só entra o
+        cabeçalho. Ele não tem veredito nem achados, porque não alerta: quem
+        alerta são as regras, no relatório diário.
     #>
-    if ($Report.health -and $Report.health.ok -ne $true) {
-        [void]$linhas.Add(("COLETA: {0}" -f [string]$Report.health.reason))
-    }
+    $ehParecer = ([string]$Report.kind -eq 'parecer')
+    if ($ehParecer) {
+        $corpo = (@(("WinMonitor - {0} - parecer semanal {1}" -f $Report.host, $Report.day), '', $Text) -join "`n")
+    } else {
+        $linhas = New-Object System.Collections.ArrayList
+        [void]$linhas.Add(("WinMonitor - {0} - {1}" -f $Report.host, $Report.window))
 
-    if (-not [string]::IsNullOrWhiteSpace([string]$Report.notifyReason)) {
-        [void]$linhas.Add(("Motivo do aviso: {0}" -f [string]$Report.notifyReason))
-    }
+        $veredito = [string]$Report.verdict
+        $achados  = @($Report.findings | Where-Object { $_ })
 
-    if ($achados.Count -gt 0) {
-        [void]$linhas.Add('')
-        foreach ($a in $achados) {
-            [void]$linhas.Add(("- [{0}] {1}" -f [string]$a.severity, [string]$a.claim))
+        [void]$linhas.Add(("Veredito: {0}   Achados: {1}" -f $veredito.ToUpperInvariant(), $achados.Count))
+
+        <#
+            A COLETA VEM ANTES DO VEREDITO EM IMPORTÂNCIA, e por isso vem logo aqui:
+            um veredito 'normal' sobre coleta parada não é notícia boa, é ausência
+            de notícia. O relatório em texto já põe isso no topo pelo mesmo motivo.
+        #>
+        if ($Report.health -and $Report.health.ok -ne $true) {
+            [void]$linhas.Add(("COLETA: {0}" -f [string]$Report.health.reason))
         }
-    }
 
-    <#
-        A COBERTURA SAI SEMPRE, inclusive quando não há achado. "Nenhum achado"
-        sem a ressalva do que não foi medido é a frase que este projeto inteiro
-        existe para não dizer.
-    #>
-    if ($Report.coverage -and $Report.coverage.complete -ne $true) {
-        [void]$linhas.Add('')
-        [void]$linhas.Add('Cobertura INCOMPLETA: ha regra que nao pode ser verificada. Veja o relatorio completo.')
-    }
+        if (-not [string]::IsNullOrWhiteSpace([string]$Report.notifyReason)) {
+            [void]$linhas.Add(("Motivo do aviso: {0}" -f [string]$Report.notifyReason))
+        }
 
-    $corpo = ($linhas -join "`n")
+        if ($achados.Count -gt 0) {
+            [void]$linhas.Add('')
+            foreach ($a in $achados) {
+                [void]$linhas.Add(("- [{0}] {1}" -f [string]$a.severity, [string]$a.claim))
+            }
+        }
+
+        <#
+            A COBERTURA SAI SEMPRE, inclusive quando não há achado. "Nenhum achado"
+            sem a ressalva do que não foi medido é a frase que este projeto inteiro
+            existe para não dizer.
+        #>
+        if ($Report.coverage -and $Report.coverage.complete -ne $true) {
+            [void]$linhas.Add('')
+            [void]$linhas.Add('Cobertura INCOMPLETA: ha regra que nao pode ser verificada. Veja o relatorio completo.')
+        }
+
+        $corpo = ($linhas -join "`n")
+    }
 
     <#
         CORTE DECLARADO. Se a mensagem passar do teto do Telegram, ela é cortada
@@ -186,9 +198,13 @@ try {
         que interessa mudou.
     #>
     $temErro = (@($Report.findings | Where-Object { $_ }).Count -gt 0) -or
-               ($Report.health -and $Report.health.ok -ne $true)
+               ($Report.health -and $Report.health.ok -ne $true) -or
+               $ehParecer    # o parecer é semanal: igual ao anterior ainda é notícia
 
     $arqUltimo = Join-Path (Split-Path -Parent $arqCfg) 'winmonitor-telegram-ultimo.txt'
+    # O parecer tem o seu "último enviado": gravar no do relatório faria a
+    # próxima mensagem diária ser comparada com um parecer.
+    if ($ehParecer) { $arqUltimo = Join-Path (Split-Path -Parent $arqCfg) 'winmonitor-telegram-parecer-ultimo.txt' }
     if (-not $temErro) {
         $anterior = ''
         try { $anterior = [string](Get-Content -LiteralPath $arqUltimo -Raw -Encoding UTF8 -ErrorAction SilentlyContinue) } catch { }

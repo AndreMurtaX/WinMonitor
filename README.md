@@ -596,6 +596,69 @@ decorativa.
 
 ---
 
+## Parecer de tendência
+
+As regras dizem o que **está** errado hoje. O parecer de tendência diz se a
+máquina está **ficando** pior: um disco que perde espaço toda semana, uma GPU
+que esquenta um pouco mais por mês na mesma faixa de carga, um pool de kernel
+que sobe devagar. Tudo isso fica abaixo de qualquer limiar até o dia em que
+deixa de ficar.
+
+São duas peças:
+
+- **Dossiê diário** (`data/dossie/AAAA-MM-DD.json`). A cadeia diária o grava
+  depois de avaliar as regras. É determinístico e não usa rede. Para cada série
+  ele traz o valor do dia, as medianas de 7, 30 e 90 dias, a diferença para a
+  linha-base, a inclinação por mês com a sua estatística t e as mudanças de
+  nível. Para os volumes, traz também os dias até o piso de espaço. Completam o
+  dossiê os eventos por semana, a cobertura e o histórico de achados.
+- **Parecer semanal** (`data/parecer/AAAA-MM-DD.json` e `.txt`). Roda no
+  domingo, ou no primeiro dia depois de um domingo perdido. Manda o dossiê ao
+  Claude e recebe, por área (CPU, GPU, memória, armazenamento, eventos), um
+  estado (estável, atenção, deteriorando ou sem dado), as evidências, o que
+  vigiar, o que fazer e o risco de falha séria. Sai pelo Telegram.
+
+**O modelo não faz conta e não alerta.** O dossiê já traz toda conta pronta, e
+o parecer só é entregue se passar por cinco conferências:
+
+| Conferência | Recusa o parecer que |
+|---|---|
+| forma | não tem as cinco áreas, cada uma uma vez, com valores válidos |
+| número | cita número que não está no dossiê (tolerância de 2%) |
+| sem dado | chama de "estável" uma área sem nenhuma tendência calculada |
+| lacuna | omite o que nunca foi medido (temperatura de núcleo da CPU, setores realocados) |
+| deteriorando | diz "deteriorando" sem uma série com tendência significativa |
+
+Reprovado, o parecer é reapresentado uma vez com os motivos. Se reprovar de
+novo, fica gravado como rejeitado e o que chega ao celular é uma linha dizendo
+que o parecer da semana não saiu. Os alertas continuam vindo só das regras.
+O parecer não muda veredito nem estado de notificação, e uma falha dele não
+deixa a cadeia diária vermelha.
+
+**Tendência é inclinação distinguível do ruído, depois do último degrau.** Uma
+série só conta como subindo ou descendo se a inclinação passar do piso da
+unidade (`parecer.floorsPerMonth`) **e** tiver |t| ≥ 2. Um degrau é uma
+mudança de nível, como uma faxina de disco, uma troca de disco ou uma carga
+de trabalho que mudou. O dossiê o detecta e calcula a tendência só depois
+dele. Medido nesta máquina: sem isso, uma reorganização de discos em 2/12
+virava "C: ganhando 1394 GB por mês".
+
+```powershell
+.\src\Invoke-Dossie.ps1 -Day 2026-12-16             # o dossiê de um dia
+.\src\Invoke-Parecer.ps1 -Day 2026-12-16 -DryRun    # o pacote exato, sem chamar a API
+.\src\Invoke-Parecer.ps1 -Day 2026-12-16 -Force     # o parecer agora, seja que dia for
+.\src\Invoke-Parecer.ps1 -Provider ollama -Force    # teste local, sem custo
+```
+
+O parecer usa o modelo `claude-opus-5-5`, com a chave em
+`config/secrets.json` (`claude.apiKey`) ou em `ANTHROPIC_API_KEY`. Cada
+parecer manda um dossiê de 40 a 80 KB e recebe alguns milhares de tokens:
+centavos de dólar por semana. Se o modelo recusar o pedido, a própria API
+repassa a outro modelo, e o registro guarda qual respondeu. Dossiê com nome de
+outra máquina nunca é enviado à API.
+
+---
+
 ## Onde ficam os dados
 
 Nada de telemetria entra no repositório — `data/` e `logs/` estão fora do
@@ -604,6 +667,8 @@ versionamento.
 ```
 data/host.json          fatos estáticos da máquina, coletados uma vez
 data/patrol/AAAA-MM-DD.jsonl   uma linha por amostra da ronda
+data/dossie/AAAA-MM-DD.json    o dossiê de tendências do dia
+data/parecer/AAAA-MM-DD.json   o parecer semanal, com o veredito das conferências
 logs/AAAA-MM-DD.log     falhas da própria coleta
 ```
 

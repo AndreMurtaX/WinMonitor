@@ -5,30 +5,42 @@
     HTTP e não SDK porque não existe SDK oficial da Anthropic para PowerShell —
     é o caso em que a chamada crua é a escolha certa, não um atalho.
 
-    QUATRO DETALHES QUE A REFERÊNCIA DA API CORRIGIU, e que eu teria errado de
-    memória:
+    O QUE A REFERÊNCIA DA API CORRIGIU, e que se erraria de memória:
 
-      1. No Opus 5 o raciocínio (thinking) é LIGADO POR PADRÃO. Omitir o campo
-         não o desliga — é o contrário do que valia nos modelos anteriores. E
-         max_tokens limita raciocínio MAIS resposta somados, então um teto
-         apertado trunca o laudo no meio.
-      2. budget_tokens foi removido e retorna 400. A profundidade se controla
-         por output_config.effort.
-      3. temperature, top_p e top_k são REJEITADOS com 400. Não existe "baixar a
-         temperatura para reduzir variação" aqui; o controle é o texto da
-         instrução.
-      4. A resposta pode voltar com HTTP 200 e stop_reason "refusal". Código que
-         lê content[0] direto quebra. Confere-se o stop_reason ANTES do conteúdo.
+      1. Modelo claude-opus-5-5. No Opus 5.5 o raciocínio (thinking) está
+         SEMPRE ligado: mandar {type: "disabled"} ou budget_tokens dá 400. Por
+         isso o campo thinking não é enviado. max_tokens limita raciocínio MAIS
+         resposta somados, então um teto apertado trunca no meio.
+      2. A profundidade se controla só por output_config.effort, e o padrão do
+         Opus 5.5 é "medium", um nível abaixo do Opus 5. Quem chama diz o nível.
+      3. temperature, top_p e top_k são rejeitados com 400. O controle de
+         variação é o texto da instrução.
+      4. anthropic-version 2026-10-21. A troca a partir de 2023-06-01 é segura
+         aqui porque este provedor não envia nada do que essa versão passou a
+         recusar (amostragem, document em mensagem do assistente, citations em
+         mensagem do usuário).
+      5. A resposta pode voltar com HTTP 200 e stop_reason "refusal". O
+         stop_reason é conferido ANTES do conteúdo. Com fallbacks: "default" a
+         própria API repassa a outro modelo numa recusa; o modelo que de fato
+         respondeu é o campo model da resposta, e é ele que se registra.
+
+    Costuras (nenhuma muda o comportamento em produção):
+      -Settings    substitui $Config.laudo.claude (o parecer usa a sua seção).
+      -Transporte  recebe (uri, headers, json) e devolve a resposta já
+                   desserializada, no lugar de Invoke-RestMethod. Os testes
+                   usam isto para nunca fazer rede.
 #>
 param(
     [Parameter(Mandatory)]$Package,
     [Parameter(Mandatory)]$Config,
     $Secrets,
     [string]$SystemPrompt,
-    $Schema
+    $Schema,
+    $Settings,
+    [scriptblock]$Transporte
 )
 
-$cfg = $Config.laudo.claude
+$cfg = if ($Settings) { $Settings } else { $Config.laudo.claude }
 
 $chave = $null
 if ($Secrets -and $Secrets.claude) { $chave = [string]$Secrets.claude.apiKey }
@@ -44,6 +56,7 @@ $corpo = [ordered]@{
     messages   = @(
         @{ role = 'user'; content = (ConvertTo-Json -InputObject $Package -Depth 14) }
     )
+    fallbacks  = 'default'
 }
 
 # effort e format convivem dentro de output_config; effort vazio não é enviado.
@@ -53,26 +66,34 @@ if ($Schema) { $saida.format = [ordered]@{ type = 'json_schema'; schema = $Schem
 if ($saida.Count -gt 0) { $corpo.output_config = $saida }
 
 $json = ConvertTo-Json -InputObject ([pscustomobject]$corpo) -Depth 20
+$uri  = 'https://api.anthropic.com/v1/messages'
+$cabecalhos = @{
+    'x-api-key'         = $chave
+    'anthropic-version' = '2026-10-21'
+    'anthropic-beta'    = 'server-side-fallback-2026-07-01'
+}
 
 try {
-    $resp = Invoke-RestMethod -Method Post -Uri 'https://api.anthropic.com/v1/messages' `
-        -Headers @{
-            'x-api-key'         = $chave
-            'anthropic-version' = '2023-06-01'
-        } `
-        -ContentType 'application/json' `
-        -Body ([System.Text.Encoding]::UTF8.GetBytes($json)) `
-        -TimeoutSec ([int]$cfg.timeoutSec) `
-        -ErrorAction Stop
+    if ($Transporte) {
+        $resp = & $Transporte $uri $cabecalhos $json
+    } else {
+        $resp = Invoke-RestMethod -Method Post -Uri $uri -Headers $cabecalhos `
+            -ContentType 'application/json' `
+            -Body ([System.Text.Encoding]::UTF8.GetBytes($json)) `
+            -TimeoutSec ([int]$cfg.timeoutSec) `
+            -ErrorAction Stop
+    }
 } catch {
     return @{ ok = $false; reason = "chamada falhou: $($_.Exception.Message)" }
 }
+if ($null -eq $resp) { return @{ ok = $false; reason = 'chamada falhou: resposta vazia' } }
 
 <#
     stop_reason ANTES do conteúdo. Uma recusa volta com HTTP 200 e content
     vazio (recusa antes de qualquer saída) ou parcial (recusa no meio) — nos
-    dois casos, ler content[0] direto estoura ou entrega meio laudo como se
-    fosse inteiro.
+    dois casos, ler content[0] direto estoura ou entrega meio texto como se
+    fosse inteiro. Com fallback, recusa no fim quer dizer que a cadeia inteira
+    recusou.
 #>
 if ($resp.stop_reason -eq 'refusal') {
     $cat = 'sem categoria'
@@ -86,14 +107,24 @@ if ([string]::IsNullOrWhiteSpace($texto)) {
 }
 
 if ($resp.stop_reason -eq 'max_tokens') {
-    # Truncado: o laudo pode estar pela metade e o JSON, inválido.
-    return @{ ok = $false; reason = 'resposta truncada em max_tokens; aumente laudo.claude.maxTokens'; raw = $resp }
+    # Truncado: o texto pode estar pela metade e o JSON, inválido.
+    return @{ ok = $false; reason = 'resposta truncada em max_tokens; aumente maxTokens'; raw = $resp }
+}
+
+<#
+    Quem respondeu. Um bloco "fallback" marca a troca de modelo nesta volta; o
+    uso por iteração marca também a volta servida pelo fallback sem bloco.
+#>
+$houveFallback = @($resp.content | Where-Object { $_.type -eq 'fallback' }).Count -gt 0
+if (-not $houveFallback -and $resp.usage -and $resp.usage.iterations) {
+    $houveFallback = @($resp.usage.iterations | Where-Object { $_.type -eq 'fallback_message' }).Count -gt 0
 }
 
 @{
-    ok    = $true
-    text  = $texto
-    model = [string]$resp.model
-    usage = $resp.usage
-    raw   = $resp
+    ok       = $true
+    text     = $texto
+    model    = [string]$resp.model
+    fallback = [bool]$houveFallback
+    usage    = $resp.usage
+    raw      = $resp
 }

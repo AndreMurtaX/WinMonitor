@@ -94,8 +94,30 @@ $etapas = @(
     @{ nome = 'linha-base'; script = 'New-Baseline.ps1';  declara = 'baseline'
        args = @{ IfMissing = $true; Reason = 'primeira linha-base, congelada pela cadeia diaria ao atingir a elegibilidade' } }
     @{ nome = 'avaliar';    script = 'Invoke-Rules.ps1';  produz = 'findings' }
+    @{ nome = 'dossie';     script = 'Invoke-Dossie.ps1'; produz = 'dossie'   }
+    @{ nome = 'parecer';    script = 'Invoke-Parecer.ps1'; declara = 'parecer'; opcional = $true }
     @{ nome = 'entregar';   script = 'Invoke-Report.ps1'; produz = 'report'   }
 )
+
+<#
+    O QUE CADA DECLARACAO PRECISA DIZER, e o que prova o que ela disse.
+
+    O PARECER E OPCIONAL, e so ele. Ele depende da API, da chave e do dia da
+    semana; quando falha, a falha e DECLARADA ('PARECER: falhou - ...') e
+    registrada, mas nao deixa vermelho o dia em que coleta, regras e relatorio
+    funcionaram. Um 401 da Anthropic nao e a maquina com defeito.
+
+    O DOSSIE NAO E OPCIONAL: e deterministico, sem rede, e e o que o parecer
+    le. Se ele nao sai, a cadeia falhou como em qualquer outra etapa.
+#>
+$declaracoes = @{
+    baseline = @{ rotulo = 'LINHA-BASE'; padrao = '^\s*LINHA-BASE: (existente|congelada|aguardando)\b'
+                  opcoes = 'existente, congelada ou aguardando'
+                  lastroSe = '^LINHA-BASE: (existente|congelada)\b'; lastro = 'baseline\baseline.json' }
+    parecer  = @{ rotulo = 'PARECER'; padrao = '^\s*PARECER: (entregue|nao e dia|rejeitado|falhou)\b'
+                  opcoes = 'entregue, nao e dia, rejeitado ou falhou'
+                  lastroSe = '^PARECER: entregue\b'; lastro = 'parecer\ultimo.json' }
+}
 
 <#
     A raiz de dados vem do config, e nao de um caminho fixo: a suite roda contra
@@ -107,10 +129,21 @@ $dirDados = Join-Path $raizProjeto 'data'
 $falhas = New-Object System.Collections.ArrayList
 $desfechos = New-Object System.Collections.ArrayList
 
+# Falha de etapa opcional vira desfecho declarado; de etapa obrigatoria, falha.
+function Add-Falha {
+    param($Etapa, [string]$Msg)
+    if ($Etapa.opcional) {
+        $rot = $declaracoes[$Etapa.declara].rotulo
+        [void]$desfechos.Add("${rot}: falhou - $Msg")
+    } else {
+        [void]$falhas.Add("$($Etapa.nome): $Msg")
+    }
+}
+
 foreach ($e in $etapas) {
     $alvo = Join-Path $raiz $e.script
     if (-not (Test-Path -LiteralPath $alvo)) {
-        [void]$falhas.Add("$($e.nome): $($e.script) nao existe")
+        Add-Falha $e "$($e.script) nao existe"
         continue
     }
     $argsEtapa = $(if ($e.args) { $e.args } else { @{} })
@@ -126,7 +159,7 @@ foreach ($e in $etapas) {
             Etapa que estoura cai no catch; etapa que termina, terminou.
         #>
     } catch {
-        [void]$falhas.Add("$($e.nome): $($_.Exception.Message)")
+        Add-Falha $e $_.Exception.Message
         if (-not $Quiet) { "########  $($e.nome): FALHOU  ########"; $_.Exception.Message }
         continue
     }
@@ -137,15 +170,17 @@ foreach ($e in $etapas) {
         contrario seria o Agendador registrando sucesso sobre um dia vazio.
     #>
     if ($e.declara) {
-        $linhaDesfecho = @($saida -split "`n" | Where-Object { $_ -cmatch '^\s*LINHA-BASE: (existente|congelada|aguardando)\b' })
+        $dc = $declaracoes[$e.declara]
+        $linhaDesfecho = @($saida -split "`n" | Where-Object { $_ -cmatch $dc.padrao })
         if ($linhaDesfecho.Count -eq 0) {
-            [void]$falhas.Add("$($e.nome): nao declarou o desfecho (existente, congelada ou aguardando) - terminar calada nao prova que fez o trabalho")
+            Add-Falha $e "nao declarou o desfecho ($($dc.opcoes)) - terminar calada nao prova que fez o trabalho"
         } else {
             $decl = $linhaDesfecho[-1].Trim()
-            [void]$desfechos.Add($decl)
-            $arqDecl = Join-Path (Join-Path $dirDados $e.declara) 'baseline.json'
-            if ($decl -cmatch '^LINHA-BASE: (existente|congelada)\b' -and -not (Test-Path -LiteralPath $arqDecl)) {
-                [void]$falhas.Add("$($e.nome): declarou '$decl' mas nao ha data\$($e.declara)\baseline.json - a declaracao nao tem lastro")
+            $arqDecl = Join-Path $dirDados $dc.lastro
+            if ($decl -cmatch $dc.lastroSe -and -not (Test-Path -LiteralPath $arqDecl)) {
+                Add-Falha $e "declarou '$decl' mas nao ha data\$($dc.lastro) - a declaracao nao tem lastro"
+            } else {
+                [void]$desfechos.Add($decl)
             }
         }
     } else {
@@ -178,13 +213,13 @@ foreach ($e in $etapas) {
         quando alguem chama Write-Warning, e nada mais.
     #>
     foreach ($linha in @($saida -split "`n")) {
-        if ($linha -cmatch '^\s*(AVISO|WARNING):') { [void]$falhas.Add("$($e.nome) avisou: " + $linha.Trim()) }
+        if ($linha -cmatch '^\s*(AVISO|WARNING):') { Add-Falha $e ("avisou: " + $linha.Trim()) }
     }
 }
 
 ""
-# O desfecho da linha-base sai mesmo com -Quiet: e o unico lugar em que o dono
-# da maquina ve, sem abrir arquivo, se a referencia ja existe ou o que falta.
+# Os desfechos (linha-base, parecer) saem mesmo com -Quiet: e o unico lugar em
+# que o dono da maquina ve, sem abrir arquivo, o que aconteceu com cada um.
 foreach ($d in $desfechos) { $d }
 if ($falhas.Count -eq 0) {
     'CADEIA DIARIA COMPLETA: agregado, avaliado e entregue.'

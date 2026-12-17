@@ -73,6 +73,8 @@
                   "baseline":  "data\\baseline",
                   "findings":  "data\\findings",
                   "laudo":  "data\\laudo",
+                  "dossie":  "data\\dossie",
+                  "parecer":  "data\\parecer",
                   "report":  "data\\report",
                   "notify":  "data\\notify",
                   "logs":  "logs"
@@ -137,7 +139,7 @@
                   "provider":  "ollama",
                   "maxRetries":  1,
                   "claude":  {
-                                 "model":  "claude-opus-5",
+                                 "model":  "claude-opus-5-5",
                                  "maxTokens":  16000,
                                  "effort":  "medium",
                                  "timeoutSec":  300
@@ -159,6 +161,35 @@
                                  "timeoutSec":  600
                              }
               },
+    "parecer":  {
+                    "_comment":  [
+                                     "Parecer de tendencia semanal. Consultivo: nunca dispara alerta, quem alerta sao as regras.",
+                                     "minDaysForTrend: dias com dado na janela de 30 abaixo dos quais a serie sai sem tendencia.",
+                                     "floorsPerMonth: menor inclinacao por mes, por unidade, que conta como tendencia de verdade.",
+                                     "weekday: dia FECHADO em que o parecer roda; sem parecer nos 7 dias anteriores, roda no primeiro dia seguinte."
+                                 ],
+                    "enabled":  true,
+                    "weekday":  "Sunday",
+                    "provider":  "claude",
+                    "maxRetries":  1,
+                    "minDaysForTrend":  10,
+                    "volumeFloorGB":  20,
+                    "floorsPerMonth":  {
+                                           "tempC":  1,
+                                           "mhz":  50,
+                                           "gb":  1,
+                                           "pct":  2,
+                                           "mb":  20,
+                                           "w":  5,
+                                           "count":  1
+                                       },
+                    "claude":  {
+                                   "model":  "claude-opus-5-5",
+                                   "maxTokens":  16000,
+                                   "effort":  "high",
+                                   "timeoutSec":  300
+                               }
+                },
     "loadBands":  [
                       {
                           "id":  "b00",

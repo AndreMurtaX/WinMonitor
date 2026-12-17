@@ -492,6 +492,111 @@ function Get-WMSpelledNumbers {
     }
 }
 
+<#
+    A parte GENÉRICA da conferência numérica: tira do texto os literais que
+    carregam dígito sem ser medida, extrai todo número (algarismo, milhar,
+    notação científica, por extenso) e confere cada um contra os permitidos.
+    O laudo e o parecer de tendência montam permitidos e literais cada um do
+    seu pacote; a extração é uma só, para que uma correção valha para os dois.
+#>
+function Test-WMNumbersInText {
+    param(
+        [Parameter(Mandatory)][string]$Text,
+        $Allowed,
+        [object[]]$Literals,
+        [double]$Tolerance = 0.05
+    )
+    $permitidos = $Allowed
+    $literais = @($Literals)
+    $limpo = $Text
+
+    <#
+        Do mais longo para o mais curto: senão um prefixo come o token maior.
+
+        E ANCORADO EM FRONTEIRA DE PALAVRA, que foi um vazamento medido: a frase
+        "11 Pro" sai de "Microsoft Windows 11 Pro" no host.json real, e sem
+        âncora ela casava o começo de "11 processos" — apagando um 11 que o
+        modelo inventou. Ponta a ponta, "havia 11 processos travados" era
+        APROVADO e "havia 11 travamentos" era reprovado; a diferença era só a
+        palavra depois do dígito.
+
+        Lookaround em vez de \b porque muitos literais começam ou terminam em
+        caractere não-alfanumérico — 'sto.volFreeGB.C:.min', 'Intel(R)' — e \b
+        não se comporta na borda desses.
+    #>
+    foreach ($lit in (@($literais | Where-Object { $_ }) | Sort-Object { $_.Length } -Descending)) {
+        $padrao = '(?<![\w])' + [regex]::Escape($lit) + '(?![\w])'
+        $limpo = [regex]::Replace($limpo, $padrao, ' ', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    }
+    # Datas e horas em qualquer formato ISO.
+    $limpo = [regex]::Replace($limpo, '\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?)?', ' ')
+
+    # --- extrai e confere ---------------------------------------------------
+    $orfaos = New-Object System.Collections.ArrayList
+
+    $confere = {
+        param([double]$n, [string]$rotulo)
+        foreach ($p in $permitidos) {
+            if ($p -eq $n) { return }
+            $margem = [math]::Max([math]::Abs($p) * $Tolerance, 0.5)
+            if ([math]::Abs($p - $n) -le $margem) { return }
+        }
+        if (-not $orfaos.Contains($rotulo)) { [void]$orfaos.Add($rotulo) }
+    }
+
+    <#
+        A extração precisa cobrir três formas que escapavam e que um modelo
+        escreve sem esforço nenhum:
+
+          NOTAÇÃO CIENTÍFICA  '3.4e2' virava 3.4 e 2, dois números inofensivos,
+                              e os 340 watts inventados passavam.
+          MILHAR COM PONTO    '2.048 MB' era lido como 2,048 e aceito pela
+                              liberação de 0/1/2.
+          POR EXTENSO         'noventa e cinco graus' não tinha dígito nenhum
+                              para o regex ver.
+
+        O cabeçalho deste módulo afirmava que "extrai-se todo número do texto".
+        Não extraía. Agora extrai estas três também — e continua não sendo
+        "todo": fração por extenso, algarismo romano e número em outro idioma
+        seguem passando. A fronteira está dita em vez de negada.
+    #>
+
+    # Milhar com ponto/vírgula ANTES do resto, senão o separador vira decimal.
+    foreach ($m in [regex]::Matches($limpo, '\b\d{1,3}(?:([.,])\d{3})+\b')) {
+        $bruto = $m.Value -replace '[.,]', ''
+        $n = ConvertTo-WMNumber $bruto
+        if ($null -ne $n) { & $confere ([double]$n) $m.Value }
+    }
+    $limpo = [regex]::Replace($limpo, '\b\d{1,3}(?:[.,]\d{3})+\b', ' ')
+
+    foreach ($m in [regex]::Matches($limpo, '\d+(?:[.,]\d+)?(?:[eE][+-]?\d+)?')) {
+        $n = ConvertTo-WMNumber ($m.Value -replace ',', '.')
+        <#
+            Token que o regex casou e o conversor recusou vira ÓRFÃO, não é
+            descartado. O '\d' do .NET casa dígito Unicode — largura inteira,
+            indo-arábico — e ConvertTo-WMNumber, que é invariante, recusa.
+            O 'continue' que havia aqui jogava fora em silêncio exatamente o
+            token mais suspeito do texto: um número escrito de forma que a
+            conferência não sabe ler.
+        #>
+        if ($null -eq $n) {
+            if (-not $orfaos.Contains($m.Value)) { [void]$orfaos.Add($m.Value) }
+            continue
+        }
+        & $confere ([double]$n) $m.Value
+    }
+
+    foreach ($e in (Get-WMSpelledNumbers -Text $limpo)) {
+        & $confere ([double]$e.value) $e.text
+    }
+
+    [pscustomobject]@{
+        ok       = ($orfaos.Count -eq 0)
+        orphans  = @($orfaos)
+        allowed  = @($permitidos | Sort-Object)
+    }
+}
+
 function Test-WMLaudoNumbers {
     param(
         [Parameter(Mandatory)][string]$Text,
@@ -584,91 +689,7 @@ function Test-WMLaudoNumbers {
     # entra aqui, só acompanhado, e é isso que impede o nome de virar medida.
     foreach ($f in (Get-WMHardwarePhrases -Hardware $Package.hardware)) { [void]$literais.Add($f) }
 
-    <#
-        Do mais longo para o mais curto: senão um prefixo come o token maior.
-
-        E ANCORADO EM FRONTEIRA DE PALAVRA, que foi um vazamento medido: a frase
-        "11 Pro" sai de "Microsoft Windows 11 Pro" no host.json real, e sem
-        âncora ela casava o começo de "11 processos" — apagando um 11 que o
-        modelo inventou. Ponta a ponta, "havia 11 processos travados" era
-        APROVADO e "havia 11 travamentos" era reprovado; a diferença era só a
-        palavra depois do dígito.
-
-        Lookaround em vez de \b porque muitos literais começam ou terminam em
-        caractere não-alfanumérico — 'sto.volFreeGB.C:.min', 'Intel(R)' — e \b
-        não se comporta na borda desses.
-    #>
-    foreach ($lit in (@($literais | Where-Object { $_ }) | Sort-Object { $_.Length } -Descending)) {
-        $padrao = '(?<![\w])' + [regex]::Escape($lit) + '(?![\w])'
-        $limpo = [regex]::Replace($limpo, $padrao, ' ', [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
-    }
-    # Datas e horas em qualquer formato ISO.
-    $limpo = [regex]::Replace($limpo, '\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2})?)?', ' ')
-
-    # --- extrai e confere ---------------------------------------------------
-    $orfaos = New-Object System.Collections.ArrayList
-
-    $confere = {
-        param([double]$n, [string]$rotulo)
-        foreach ($p in $permitidos) {
-            if ($p -eq $n) { return }
-            $margem = [math]::Max([math]::Abs($p) * $Tolerance, 0.5)
-            if ([math]::Abs($p - $n) -le $margem) { return }
-        }
-        if (-not $orfaos.Contains($rotulo)) { [void]$orfaos.Add($rotulo) }
-    }
-
-    <#
-        A extração precisa cobrir três formas que escapavam e que um modelo
-        escreve sem esforço nenhum:
-
-          NOTAÇÃO CIENTÍFICA  '3.4e2' virava 3.4 e 2, dois números inofensivos,
-                              e os 340 watts inventados passavam.
-          MILHAR COM PONTO    '2.048 MB' era lido como 2,048 e aceito pela
-                              liberação de 0/1/2.
-          POR EXTENSO         'noventa e cinco graus' não tinha dígito nenhum
-                              para o regex ver.
-
-        O cabeçalho deste módulo afirmava que "extrai-se todo número do texto".
-        Não extraía. Agora extrai estas três também — e continua não sendo
-        "todo": fração por extenso, algarismo romano e número em outro idioma
-        seguem passando. A fronteira está dita em vez de negada.
-    #>
-
-    # Milhar com ponto/vírgula ANTES do resto, senão o separador vira decimal.
-    foreach ($m in [regex]::Matches($limpo, '\b\d{1,3}(?:([.,])\d{3})+\b')) {
-        $bruto = $m.Value -replace '[.,]', ''
-        $n = ConvertTo-WMNumber $bruto
-        if ($null -ne $n) { & $confere ([double]$n) $m.Value }
-    }
-    $limpo = [regex]::Replace($limpo, '\b\d{1,3}(?:[.,]\d{3})+\b', ' ')
-
-    foreach ($m in [regex]::Matches($limpo, '\d+(?:[.,]\d+)?(?:[eE][+-]?\d+)?')) {
-        $n = ConvertTo-WMNumber ($m.Value -replace ',', '.')
-        <#
-            Token que o regex casou e o conversor recusou vira ÓRFÃO, não é
-            descartado. O '\d' do .NET casa dígito Unicode — largura inteira,
-            indo-arábico — e ConvertTo-WMNumber, que é invariante, recusa.
-            O 'continue' que havia aqui jogava fora em silêncio exatamente o
-            token mais suspeito do texto: um número escrito de forma que a
-            conferência não sabe ler.
-        #>
-        if ($null -eq $n) {
-            if (-not $orfaos.Contains($m.Value)) { [void]$orfaos.Add($m.Value) }
-            continue
-        }
-        & $confere ([double]$n) $m.Value
-    }
-
-    foreach ($e in (Get-WMSpelledNumbers -Text $limpo)) {
-        & $confere ([double]$e.value) $e.text
-    }
-
-    [pscustomobject]@{
-        ok       = ($orfaos.Count -eq 0)
-        orphans  = @($orfaos)
-        allowed  = @($permitidos | Sort-Object)
-    }
+    Test-WMNumbersInText -Text $Text -Allowed $permitidos -Literals $literais -Tolerance $Tolerance
 }
 
 <#
@@ -1231,7 +1252,7 @@ function Get-WMLaudoText {
 }
 
 Export-ModuleMember -Function `
-    New-WMLaudoPackage, Get-WMAllowedNumbers, Test-WMLaudoNumbers, Test-WMLaudoRuleIds,
+    New-WMLaudoPackage, Get-WMAllowedNumbers, Test-WMLaudoNumbers, Test-WMNumbersInText, Test-WMLaudoRuleIds,
     Test-WMLaudoFindings, Test-WMLaudoShape, Test-WMTrue, Get-WMRealCount, Test-WMTextoSubstantivo,
     Get-WMHardwarePhrases, Get-WMSpelledNumbers,
     Get-WMLaudoSystemPrompt, Get-WMLaudoSchema, Get-WMLaudoText

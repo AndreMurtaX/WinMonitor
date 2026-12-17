@@ -693,7 +693,57 @@ try {
     Assert-True ($rmt.texto -match 'linha-base: declarou .* mas nao ha') 'e o resumo diz que a declaração não tem lastro'
 
     # =====================================================================
+    Start-TestGroup 'A cadeia diária grava o dossiê, e o parecer nunca a derruba  [MUTAÇÃO]'
+
+    <#
+        O DOSSIÊ É OBRIGATÓRIO, O PARECER NÃO.
+
+        O dossiê é determinístico e sem rede: se ele não sai, a cadeia falhou
+        como qualquer outra etapa. O parecer depende da API, da chave e do dia
+        da semana; uma falha dele é declarada e registrada, mas um 401 da
+        Anthropic não pode deixar vermelho o dia em que coleta, regras e
+        relatório funcionaram.
+
+        Nestes projetos copiados o host é FIXTURE-HOST, e o parecer se recusa a
+        mandar dado de outra máquina ao modelo: é isso que garante que esta
+        suíte nunca gasta crédito, mesmo com ANTHROPIC_API_KEY no ambiente.
+    #>
+    $ordem = @([regex]::Matches((Get-Content -LiteralPath $diario -Raw -Encoding UTF8), "nome = '([a-z-]+)'") | ForEach-Object { $_.Groups[1].Value })
+    Assert-Equal 'agregar,linha-base,avaliar,dossie,parecer,entregar' ($ordem -join ',') 'ordem: agregar, linha-base, avaliar, dossie, parecer, entregar'
+
+    $pPar = New-TempProject
+    foreach ($d in @(Get-DayIds -Count 3)) { Add-FixtureDay $pPar $d -Samples 200 -Bursts 2 -BurstLen 10 -Seed 91 }
+    $rp = Invoke-Diario $pPar
+    Assert-Equal 0 $rp.codigo 'com o parecer recusando dado de outra máquina, a cadeia sai com zero'
+    Assert-True ($rp.texto -match "PARECER: falhou.*FIXTURE-HOST") "e declara por que o parecer não saiu (veio: $($rp.texto))"
+    Assert-True ((@(Get-ChildItem (Join-Path $pPar 'data\dossie') -File -ErrorAction SilentlyContinue)).Count -ge 1) 'o dossiê do dia foi gravado'
+    Assert-True ($rp.texto -match 'CADEIA DIARIA COMPLETA') 'e a cadeia se anuncia completa'
+
+    $pBoom = New-TempProject
+    foreach ($d in @(Get-DayIds -Count 3)) { Add-FixtureDay $pBoom $d -Samples 200 -Bursts 2 -BurstLen 10 -Seed 92 }
+    Set-Content -LiteralPath (Join-Path $pBoom 'src\Invoke-Parecer.ps1') -Value "throw 'parecer quebrou'" -Encoding UTF8
+    $rbm = Invoke-Diario $pBoom
+    Assert-Equal 0 $rbm.codigo 'parecer que LANÇA não deixa a cadeia vermelha'
+    Assert-True ($rbm.texto -match 'PARECER: falhou.*parecer quebrou') 'mas a falha é declarada com o motivo'
+
+    $pCalado = New-TempProject
+    foreach ($d in @(Get-DayIds -Count 3)) { Add-FixtureDay $pCalado $d -Samples 200 -Bursts 2 -BurstLen 10 -Seed 93 }
+    Set-Content -LiteralPath (Join-Path $pCalado 'src\Invoke-Parecer.ps1') -Value "'PARECER: entregue (sem gravar nada)'" -Encoding UTF8
+    $rcl = Invoke-Diario $pCalado
+    Assert-Equal 0 $rcl.codigo 'parecer que declara "entregue" sem lastro não deixa a cadeia vermelha'
+    Assert-True ($rcl.texto -match 'PARECER: falhou.*lastro') 'mas vira falha declarada: a declaração não tem lastro'
+
+    $pSemDos = New-TempProject
+    foreach ($d in @(Get-DayIds -Count 3)) { Add-FixtureDay $pSemDos $d -Samples 200 -Bursts 2 -BurstLen 10 -Seed 94 }
+    Set-Content -LiteralPath (Join-Path $pSemDos 'src\Invoke-Dossie.ps1') -Value '# dossie mudo' -Encoding UTF8
+    $rsd = Invoke-Diario $pSemDos
+    Assert-True ($rsd.codigo -ne 0) 'dossiê que não grava nada REPROVA a cadeia: ele não é opcional'
+    Assert-True ($rsd.texto -match 'dossie: nao produziu nada') 'e o resumo nomeia a etapa'
+
+    # =====================================================================
     Start-TestGroup 'Registro das três tarefas: o horário não é decoração  [MUTAÇÃO]'
+
+
 
     <#
         A ORDEM DOS HORÁRIOS CARREGA UMA DECISÃO, e ela é invisível para quem
