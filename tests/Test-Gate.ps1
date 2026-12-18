@@ -32,76 +32,26 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'TestKit.ps1')
 
 <#
-    LER SAIDA DE PROCESSO FILHO SEM ADIVINHAR A CODIFICACAO.
+    O LEITOR DE SAIDA DE FILHO E O DO PROPRIO PORTAO, extraido do Run-All.ps1.
 
-    Este projeto ja errou nos DOIS sentidos, e a segunda vez foi por a primeira
-    medicao ter envelhecido:
+    Este arquivo tinha uma COPIA de Read-WMSaidaFilho, e os testes de bytes
+    sinteticos (UTF-8 e cp850) exercitavam a copia. O leitor do Run-All so era
+    alcancado pelos cenarios de ponta a ponta, que leem o que o filho escreveu na
+    pagina do console - e assim a trava dele so tinha defensor num console UTF-8.
+    Medido: o mutante BL-4a sobrevivia rodando de um console cp850.
 
-      1. A versao original lia com -Encoding UTF8. Medido byte a byte: o filho
-         escrevia CP850, e a leitura UTF8 DESTRUIA o acento. Trocado para OEM,
-         com a medicao escrita no comentario.
-
-      2. Depois a pagina de codigo do console desta maquina passou a ser 65001
-         (UTF-8). O filho passou a escrever UTF-8, a leitura OEM passou a
-         destruir o acento, e SETE assercoes do Test-Gate ficaram vermelhas -
-         todas as que casavam palavra acentuada, e nenhuma das que nao casavam.
-
-    Nas duas vezes o codigo estava correto para a maquina onde foi medido e
-    errado para a maquina do lado. O verde dependia de 'chcp', que e ambiente,
-    e nao de codigo.
-
-    Agora nao se escolhe: leem-se os BYTES e tenta-se UTF-8 ESTRITO. Conteudo
-    que nao e UTF-8 lanca - em vez de virar U+FFFD em silencio - e ai e lido na
-    pagina OEM. E o mesmo desenho de tools\Repair-Encoding.ps1, pelo mesmo
-    motivo. A duplicacao deste bloco entre os arquivos e deliberada: o portao
-    nao depende de src\, para poder julgar src\.
-
-    O QUE ISTO NAO RESOLVE, dito em vez de negado: uma sequencia CP850 que por
-    acaso seja UTF-8 valido seria lida como UTF-8. Para texto latino com uma ou
-    duas letras acentuadas isso e improvavel, e nao ha como distinguir sem
-    perguntar ao filho qual codificacao ele usou - coisa que a API nao oferece.
+    Extrair pela AST, e nao dot-sourcing o Run-All inteiro: o portao e um script
+    que RODA ao ser carregado. Funcao que sumir de la derruba esta suite no
+    carregamento, que o portao conta como vermelho - nao ha como passar sem ela.
 #>
-function Read-WMSaidaFilho {
-    param([string]$Caminho)
-    if (-not (Test-Path -LiteralPath $Caminho)) { return '' }
-    <#
-        FileShare.ReadWrite, e NAO ReadAllBytes.
-
-        [IO.File]::ReadAllBytes abre sem compartilhamento e estoura se outro
-        processo ainda segura o arquivo. Medido pelo mutante BL-92: com ele, o
-        portao filho nao espera a bateria terminar, o processo dela continua com
-        o handle de redirecao aberto, e a leitura estourava - derrubando a suite
-        sem resumo, o que a bateria classifica como INCONCLUSIVO.
-
-        Get-Content, que estava aqui antes, lia COMPARTILHADO. A troca por
-        ReadAllBytes consertou a codificacao e trouxe esta fragilidade junto. Foi
-        a propria bateria que a encontrou, no mutante seguinte.
-
-        Falha de leitura devolve vazio em vez de lancar, como o
-        '-ErrorAction SilentlyContinue' que havia antes: um auxiliar de leitura
-        que derruba quem o chama transforma diagnostico em morte.
-    #>
-    $bytes = $null
-    try {
-        $fs = New-Object System.IO.FileStream($Caminho, [System.IO.FileMode]::Open,
-                                              [System.IO.FileAccess]::Read,
-                                              [System.IO.FileShare]::ReadWrite)
-        try {
-            $bytes = New-Object byte[] $fs.Length
-            [void]$fs.Read($bytes, 0, $bytes.Length)
-        } finally { $fs.Dispose() }
-    } catch { return '' }
-    if ($null -eq $bytes -or $bytes.Length -eq 0) { return '' }
-    try {
-        $estrito = New-Object System.Text.UTF8Encoding($false, $true)
-        return $estrito.GetString($bytes)
-    } catch {
-        $oem = [System.Text.Encoding]::GetEncoding([System.Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage)
-        return $oem.GetString($bytes)
-    }
-}
-
 $portao = Join-Path $PSScriptRoot 'Run-All.ps1'
+$astPortao = [System.Management.Automation.Language.Parser]::ParseFile($portao, [ref]$null, [ref]$null)
+$defLeitor = @($astPortao.FindAll({
+    param($n)
+    $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Read-WMSaidaFilho'
+}, $false))
+if ($defLeitor.Count -ne 1) { throw "Run-All.ps1 deveria definir Read-WMSaidaFilho uma vez; achei $($defLeitor.Count)" }
+. ([scriptblock]::Create($defLeitor[0].Extent.Text))
 $tmp    = Join-Path ([System.IO.Path]::GetTempPath()) ('wm-gate-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $enc    = New-Object System.Text.UTF8Encoding($true)
 
@@ -491,6 +441,22 @@ try {
     $arqVazio = Join-Path $tmp 'saida-vazia.txt'
     [System.IO.File]::WriteAllBytes($arqVazio, @())
     Assert-Equal '' (Read-WMSaidaFilho $arqVazio) 'arquivo vazio também'
+
+    <#
+        OS BYTES SINTÉTICOS EXERCITAM O LEITOR DO PORTÃO, NÃO UMA CÓPIA DELE.
+
+        Até aqui este arquivo tinha a SUA cópia de Read-WMSaidaFilho, e todos os
+        testes acima a exercitavam. O leitor do Run-All só era alcançado pelos
+        cenários de ponta a ponta, que leem o que o filho escreveu - e o filho
+        escreve na página do console. Medido pela bateria completa: rodando de um
+        console cp850, o mutante BL-4a (leitura do Run-All fixada em cp850)
+        SOBREVIVIA, porque cp850 era por coincidência a resposta certa ali; do
+        console 65001 ele morria. A defesa dependia de 'chcp' - o mesmo defeito
+        que o leitor existe para curar.
+    #>
+    $fonteGate = [System.IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Test-Gate.ps1'))
+    Assert-True (-not ($fonteGate -match ('(?m)^\s*function\s+Read-WM' + 'SaidaFilho\b'))) `
+        'os testes de bytes exercitam o Read-WMSaidaFilho do Run-All, e não uma cópia dele'
 
     # =====================================================================
     Start-TestGroup 'Portão: o diagnóstico acentuado chega inteiro  [MUTAÇÃO]'

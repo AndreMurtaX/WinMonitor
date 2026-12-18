@@ -233,7 +233,7 @@ $suites = @(
     @{ file = 'Test-LaudoDriver.ps1'; min = 37  }
     @{ file = 'Test-Report.ps1';      min = 145 }
     @{ file = 'Test-Exam.ps1';        min = 129 }
-    @{ file = 'Test-Gate.ps1';        min = 143 }
+    @{ file = 'Test-Gate.ps1';        min = 144 }
     @{ file = 'Test-Drivers.ps1';     min = 137 }
     @{ file = 'Test-Patrol.ps1';      min = 52  }
     @{ file = 'Test-Dossie.ps1';      min = 79  }

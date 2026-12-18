@@ -139,9 +139,15 @@ $mutantes = @(
         das mensagens do portao chega quebrado e os cenarios acentuados acusam.
 
         BL-4a2 fixa o RECUO em UTF-8, matando o ramo que existe para console
-        cp850. Ele mira a copia do Test-Gate porque e la que estao os testes de
-        bytes sinteticos - a unica forma de exercitar esse ramo numa maquina
-        cujo console e UTF-8.
+        cp850. Os testes de bytes sinteticos do Test-Gate sao a unica forma de
+        exercitar esse ramo numa maquina cujo console e UTF-8.
+
+        Os tres miram o Run-All. Antes BL-4a2 e BL-4a3 miravam uma COPIA do
+        leitor que o Test-Gate mantinha, e era a copia que os bytes sinteticos
+        exercitavam; o leitor do Run-All so tinha os cenarios de ponta a ponta,
+        que leem na pagina do console. Medido pela bateria completa: rodando de
+        um console cp850, BL-4a SOBREVIVIA - cp850 era a resposta certa por
+        coincidencia. Agora o Test-Gate extrai a funcao do Run-All pela AST.
     #>
     @{ id='BL-4a'; nome='a leitura nao e fixada em cp850';        arq='tests\Run-All.ps1'
        de='$estrito = New-Object System.Text.UTF8Encoding($false, $true)'
@@ -152,12 +158,12 @@ $mutantes = @(
         outro processo ainda segura o arquivo - que e o caso sempre que o portao
         mata um filho por prazo e le a saida dele em seguida.
     #>
-    @{ id='BL-4a3'; nome='a leitura de saida e compartilhada';    arq='tests\Test-Gate.ps1'
+    @{ id='BL-4a3'; nome='a leitura de saida e compartilhada';    arq='tests\Run-All.ps1'
        de='$fs = New-Object System.IO.FileStream($Caminho, [System.IO.FileMode]::Open,'
        para='$bytes = [System.IO.File]::ReadAllBytes($Caminho); $fs = New-Object System.IO.FileStream($Caminho, [System.IO.FileMode]::Open,'
        suite='Test-Gate.ps1' }
 
-    @{ id='BL-4a2'; nome='o recuo para cp850 existe e funciona';  arq='tests\Test-Gate.ps1'
+    @{ id='BL-4a2'; nome='o recuo para cp850 existe e funciona';  arq='tests\Run-All.ps1'
        de='$oem = [System.Text.Encoding]::GetEncoding([System.Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage)'
        para='$oem = [System.Text.Encoding]::UTF8'; suite='Test-Gate.ps1' }
 
